@@ -1,0 +1,21 @@
+# CODEOWNERS — auto-requests reviewers based on what's changing.
+# This is routing, not restriction. Anyone can edit anywhere.
+# See 04-github-actions.md for configuration guidance.
+#
+# TODO: Replace placeholders with actual GitHub usernames.
+
+# Default reviewer for anything not otherwise matched
+*                                   @TODO-default-reviewer
+
+# TODO: Add directory-to-owner mappings for your repo structure.
+# Examples (uncomment and adjust):
+# /frontend/                        @TODO-frontend-owner
+# /src/components/                  @TODO-frontend-owner
+# /backend/                         @TODO-backend-owner
+# /src/api/                         @TODO-backend-owner
+# /infra/                           @TODO-infra-owner
+# /.github/                         @TODO-infra-owner
+
+# Coordination system — all team members review changes to the protocol itself
+/.coordination/                     @TODO-all @TODO-all @TODO-all
+/.claude/                           @TODO-all @TODO-all @TODO-all

@@ -1,0 +1,90 @@
+name: Bug
+description: Something is broken
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Fill in all fields. A bug issue with a known root cause and clear fix is a strong
+        candidate for agent:solo. One with unclear cause should be agent:pair or agent:none.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem statement
+      description: What's broken? One or two sentences.
+      placeholder: "Users see a 500 error when exporting a report that has zero rows."
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Create a report with a date filter that returns no results
+        2. Click Export
+        3. Observe 500 error in the response
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      placeholder: "Export returns an empty CSV file (or a clear 'no data' message) instead of 500."
+    validations:
+      required: true
+
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: What must be true for this to be considered fixed?
+      placeholder: |
+        - Exporting a zero-row report returns 200 with an empty CSV
+        - No 500 errors appear in logs for this path
+        - Regression test added for the zero-row case
+    validations:
+      required: true
+
+  - type: textarea
+    id: root_cause
+    attributes:
+      label: Root cause (if known)
+      placeholder: "The export handler calls `.rows[0]` without checking for empty result set."
+    validations:
+      required: false
+
+  - type: textarea
+    id: files
+    attributes:
+      label: Touched files or modules (best guess)
+      placeholder: "src/api/export.ts"
+    validations:
+      required: false
+
+  - type: dropdown
+    id: autonomy
+    attributes:
+      label: Autonomy label
+      options:
+        - "agent:solo"
+        - "agent:pair"
+        - "agent:none"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: domain
+    attributes:
+      label: Domain label
+      options:
+        - "area:frontend"
+        - "area:api"
+        - "area:infra"
+        - "area:data"
+        - "area:docs"
+        - "area:other"
+    validations:
+      required: true

@@ -1,0 +1,109 @@
+name: Manifest Refresh
+
+# On every push to a non-main branch, automatically updates files_touched
+# and last_updated in the branch's coordination manifest, then commits back.
+#
+# Uses [skip ci] in the commit message to prevent infinite loops.
+# Uses GITHUB_TOKEN for the push — this is intentional. Manifest refresh
+# commits do not need to trigger other workflows.
+#
+# If you need manifest refresh commits to trigger downstream workflows,
+# replace GITHUB_TOKEN with a PAT or GitHub App token (see 04-github-actions.md).
+
+on:
+  push:
+    branches-ignore:
+      - main
+      - master
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          # Check out the actual branch, not a detached HEAD
+          ref: ${{ github.ref }}
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install pyyaml
+
+      - name: Refresh manifest
+        id: refresh
+        env:
+          BRANCH_NAME: ${{ github.ref_name }}
+        run: |
+          python3 << 'PYEOF'
+          import yaml, subprocess, re, sys, os
+          from datetime import datetime, timezone
+
+          branch = os.environ['BRANCH_NAME']
+
+          # Derive manifest path
+          manifest_filename = re.sub(r'/', '-', branch) + '.yaml'
+          manifest_path = f'.coordination/{manifest_filename}'
+
+          if not os.path.exists(manifest_path):
+              print(f'No manifest at {manifest_path} — skipping refresh.')
+              with open(os.environ.get('GITHUB_OUTPUT', '/dev/null'), 'a') as f:
+                  f.write('updated=false\n')
+              sys.exit(0)
+
+          # Fetch origin/main to compute diff
+          subprocess.run(['git', 'fetch', 'origin', 'main'], check=True, capture_output=True)
+
+          # Get files changed on this branch vs main
+          result = subprocess.run(
+              ['git', 'diff', 'origin/main', '--name-only'],
+              capture_output=True, text=True
+          )
+          actual_files = [
+              f for f in result.stdout.strip().split('\n')
+              if f and not f.startswith('.coordination/')
+          ]
+
+          # Load manifest
+          with open(manifest_path) as f:
+              manifest = yaml.safe_load(f)
+
+          if manifest is None:
+              print(f'Manifest at {manifest_path} is empty — skipping refresh.')
+              with open(os.environ.get('GITHUB_OUTPUT', '/dev/null'), 'a') as f:
+                  f.write('updated=false\n')
+              sys.exit(0)
+
+          old_files = manifest.get('files_touched', [])
+
+          # Update fields
+          manifest['files_touched'] = actual_files
+          manifest['last_updated'] = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+          # Write back
+          with open(manifest_path, 'w') as f:
+              yaml.dump(manifest, f, default_flow_style=False, allow_unicode=True, sort_keys=False)
+
+          changed = set(actual_files) != set(old_files)
+          print(f'Manifest refreshed: {len(actual_files)} files_touched (was {len(old_files)})')
+
+          with open(os.environ.get('GITHUB_OUTPUT', '/dev/null'), 'a') as f:
+              f.write(f'updated={str(changed).lower()}\n')
+              f.write(f'manifest_path={manifest_path}\n')
+          PYEOF
+
+      - name: Commit refreshed manifest
+        if: steps.refresh.outputs.updated == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add "${{ steps.refresh.outputs.manifest_path }}"
+          git commit -m "chore: refresh manifest [skip ci]"
+          git push

@@ -1,0 +1,168 @@
+name: Manifest Enforcement
+
+# Validates that every PR has a coordination manifest that:
+#   1. Exists at .coordination/<branch-name-with-slashes-as-hyphens>.yaml
+#   2. Passes schema validation against .coordination/schema.yaml
+#   3. Has files_touched that roughly matches the actual diff (warns if stale, doesn't fail)
+#
+# Posts structured comments. Informational in Phase 2; can be added to required
+# status checks in Phase 3 once the team has consistent manifest discipline.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+jobs:
+  enforce:
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install pyyaml jsonschema
+
+      - name: Validate manifest
+        id: validate
+        env:
+          BRANCH_NAME: ${{ github.event.pull_request.head.ref }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          python3 << 'PYEOF'
+          import yaml, jsonschema, sys, os, subprocess, re
+
+          branch = os.environ['BRANCH_NAME']
+          base_ref = os.environ.get('BASE_REF', 'main')
+
+          # Derive manifest filename: replace / with -
+          manifest_filename = re.sub(r'/', '-', branch) + '.yaml'
+          manifest_path = f'.coordination/{manifest_filename}'
+
+          issues = []
+          warnings = []
+
+          # --- Check 1: manifest exists ---
+          if not os.path.exists(manifest_path):
+              issues.append(
+                  f"**Manifest not found** at `{manifest_path}`.\n\n"
+                  f"Run the `start-work` skill when creating a new branch — it creates "
+                  f"the manifest and opens the draft PR in one step.\n\n"
+                  f"Or create the manifest manually using the schema at `.coordination/schema.yaml`."
+              )
+              # Cannot continue without the manifest
+              print('\n'.join(issues))
+              with open(os.environ.get('GITHUB_OUTPUT', '/dev/null'), 'a') as f:
+                  f.write('has_issues=true\n')
+                  f.write(f'summary=Manifest missing at {manifest_path}\n')
+              sys.exit(0)  # Exit 0 so the comment step runs; the comment conveys the failure
+
+          # --- Check 2: schema validation ---
+          schema_path = '.coordination/schema.yaml'
+          if not os.path.exists(schema_path):
+              warnings.append(
+                  f"Schema file not found at `{schema_path}`. "
+                  f"Schema validation skipped."
+              )
+          else:
+              with open(schema_path) as f:
+                  schema = yaml.safe_load(f)
+              with open(manifest_path) as f:
+                  manifest = yaml.safe_load(f)
+
+              if manifest is None:
+                  issues.append(f"Manifest at `{manifest_path}` is empty or unparseable.")
+              else:
+                  try:
+                      jsonschema.validate(manifest, schema)
+                  except jsonschema.ValidationError as e:
+                      issues.append(
+                          f"**Schema validation failed** for `{manifest_path}`:\n\n"
+                          f"```\n{e.message}\n```\n\n"
+                          f"Path: `{' → '.join(str(p) for p in e.absolute_path)}`"
+                      )
+                  except Exception as e:
+                      warnings.append(f"Schema validation error: {e}")
+
+          # --- Check 3: files_touched vs actual diff ---
+          if os.path.exists(manifest_path):
+              with open(manifest_path) as f:
+                  manifest = yaml.safe_load(f) or {}
+
+              result = subprocess.run(
+                  ['git', 'diff', f'origin/{base_ref}', '--name-only'],
+                  capture_output=True, text=True
+              )
+              actual_files = set(
+                  f for f in result.stdout.strip().split('\n')
+                  if f and not f.startswith('.coordination/')
+              )
+              manifest_files = set(manifest.get('files_touched', []))
+
+              missing_from_manifest = actual_files - manifest_files
+              if len(missing_from_manifest) > 2:
+                  warnings.append(
+                      f"**Manifest may be stale.** {len(missing_from_manifest)} files in the diff "
+                      f"are not listed in `files_touched`:\n\n"
+                      + '\n'.join(f'- `{f}`' for f in sorted(missing_from_manifest)) +
+                      f"\n\nRun the `manifest-update` skill before pushing to refresh."
+                  )
+
+          # Write outputs
+          has_issues = len(issues) > 0
+          with open(os.environ.get('GITHUB_OUTPUT', '/dev/null'), 'a') as f:
+              f.write(f'has_issues={str(has_issues).lower()}\n')
+              f.write(f'has_warnings={str(len(warnings) > 0).lower()}\n')
+              issue_text = '\n\n---\n\n'.join(issues)
+              warning_text = '\n\n---\n\n'.join(warnings)
+              # Write to files for the comment step (avoids GITHUB_OUTPUT length limits)
+              with open('/tmp/manifest_issues.txt', 'w') as fh:
+                  fh.write(issue_text)
+              with open('/tmp/manifest_warnings.txt', 'w') as fh:
+                  fh.write(warning_text)
+
+          if not issues and not warnings:
+              print(f'✓ Manifest valid: {manifest_path}')
+          PYEOF
+
+      - name: Post comment on issues
+        if: steps.validate.outputs.has_issues == 'true' || steps.validate.outputs.has_warnings == 'true'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const issues = fs.readFileSync('/tmp/manifest_issues.txt', 'utf8').trim();
+            const warnings = fs.readFileSync('/tmp/manifest_warnings.txt', 'utf8').trim();
+
+            let body = '## Manifest Check\n\n';
+
+            if (issues) {
+              body += '### Issues (require attention)\n\n' + issues + '\n\n';
+            }
+            if (warnings) {
+              body += '### Warnings (informational)\n\n' + warnings + '\n\n';
+            }
+
+            body += '---\n*Posted by manifest-enforcement workflow. See `.coordination/schema.yaml` for the manifest format.*';
+
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body
+            });
+
+      - name: Fail on issues
+        if: steps.validate.outputs.has_issues == 'true'
+        run: |
+          echo "Manifest has issues. See PR comment for details."
+          exit 1

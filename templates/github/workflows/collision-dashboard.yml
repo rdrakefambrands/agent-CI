@@ -1,0 +1,176 @@
+name: Collision Dashboard
+
+# Optional — Phase 3+
+#
+# Every 15 minutes, reads all open PR manifests, detects file-level overlaps,
+# and posts a summary to a pinned GitHub issue titled "Active Collision Map".
+#
+# This is passive awareness. The active coordination-check skill catches
+# collisions at session start. This dashboard is for people who want ambient
+# visibility without running a session.
+#
+# Setup:
+#   1. Create a GitHub issue titled "Active Collision Map" and pin it.
+#   2. Set COLLISION_DASHBOARD_ISSUE_NUMBER in repo variables (not secrets).
+#   3. Enable this workflow.
+
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:  # Allow manual runs
+
+jobs:
+  dashboard:
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+      pull-requests: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install pyyaml
+
+      - name: Build collision map
+        id: collisions
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 << 'PYEOF'
+          import yaml, subprocess, json, re, os
+          from datetime import datetime, timezone
+          from collections import defaultdict
+
+          repo = os.environ['REPO']
+          token = os.environ['GH_TOKEN']
+
+          # List open, non-draft PRs
+          result = subprocess.run(
+              ['gh', 'pr', 'list', '--repo', repo, '--state', 'open',
+               '--json', 'number,title,headRefName,author,isDraft,url'],
+              capture_output=True, text=True
+          )
+          prs = json.loads(result.stdout)
+          open_prs = [p for p in prs if not p['isDraft']]
+
+          # For each PR, fetch its manifest
+          file_to_prs = defaultdict(list)
+          manifest_errors = []
+
+          for pr in open_prs:
+              branch = pr['headRefName']
+              manifest_filename = re.sub(r'/', '-', branch) + '.yaml'
+              manifest_ref = f'.coordination/{manifest_filename}'
+
+              fetch = subprocess.run(
+                  ['gh', 'api', f'repos/{repo}/contents/{manifest_ref}?ref={branch}',
+                   '--jq', '.content'],
+                  capture_output=True, text=True
+              )
+
+              if fetch.returncode != 0:
+                  manifest_errors.append(f"PR #{pr['number']} ({branch}): no manifest")
+                  continue
+
+              import base64
+              try:
+                  content = base64.b64decode(fetch.stdout.strip()).decode()
+                  manifest = yaml.safe_load(content)
+                  if not manifest:
+                      continue
+                  for f in manifest.get('files_touched', []):
+                      file_to_prs[f].append({
+                          'number': pr['number'],
+                          'title': pr['title'],
+                          'author': pr['author']['login'],
+                          'url': pr['url'],
+                          'priority': manifest.get('coordination_priority', 'normal')
+                      })
+              except Exception as e:
+                  manifest_errors.append(f"PR #{pr['number']}: parse error — {e}")
+
+          # Find collisions
+          collisions = {f: prs for f, prs in file_to_prs.items() if len(prs) > 1}
+
+          # Build dashboard body
+          now = datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')
+          lines = [
+              f'# Active Collision Map',
+              f'',
+              f'*Updated: {now} — refreshes every 15 minutes*',
+              f'',
+          ]
+
+          if collisions:
+              lines += [
+                  f'## ⚠ Active overlaps ({len(collisions)} file{"s" if len(collisions) != 1 else ""})',
+                  '',
+              ]
+              for filepath, prs in sorted(collisions.items()):
+                  lines.append(f'**`{filepath}`**')
+                  for p in prs:
+                      priority_flag = ' 🔴 REFACTOR' if p['priority'] == 'refactor' else ''
+                      lines.append(f'  - [#{p["number"]} {p["title"]}]({p["url"]}) by @{p["author"]}{priority_flag}')
+                  lines.append('')
+          else:
+              lines += ['## ✓ No active file-level overlaps', '']
+
+          if open_prs:
+              lines += ['## Open PRs with manifests', '']
+              for pr in open_prs:
+                  files = file_to_prs  # just count appearances
+                  count = sum(1 for prs_list in file_to_prs.values() for p in prs_list if p['number'] == pr['number'])
+                  lines.append(f'- [#{pr["number"]} {pr["title"]}]({pr["url"]}) by @{pr["author"]["login"]} — {count} file(s) tracked')
+              lines.append('')
+
+          if manifest_errors:
+              lines += ['## ⚠ Missing or invalid manifests', '']
+              for e in manifest_errors:
+                  lines.append(f'- {e}')
+              lines.append('')
+
+          lines.append('---')
+          lines.append('*This map is file-level only. Semantic conflicts where different files interact are not detected here — those are caught by CI tests.*')
+
+          body = '\n'.join(lines)
+
+          with open('/tmp/dashboard_body.txt', 'w') as f:
+              f.write(body)
+
+          has_collisions = len(collisions) > 0
+          with open(os.environ.get('GITHUB_OUTPUT', '/dev/null'), 'a') as f:
+              f.write(f'has_collisions={str(has_collisions).lower()}\n')
+          PYEOF
+
+      - name: Update dashboard issue
+        uses: actions/github-script@v7
+        env:
+          DASHBOARD_ISSUE: ${{ vars.COLLISION_DASHBOARD_ISSUE_NUMBER }}
+        with:
+          script: |
+            const fs = require('fs');
+            const body = fs.readFileSync('/tmp/dashboard_body.txt', 'utf8');
+            const issueNumber = parseInt(process.env.DASHBOARD_ISSUE);
+
+            if (!issueNumber) {
+              console.log('COLLISION_DASHBOARD_ISSUE_NUMBER not set. Create a pinned issue and set the variable.');
+              return;
+            }
+
+            await github.rest.issues.update({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: issueNumber,
+              body
+            });
+
+            console.log(`Dashboard updated on issue #${issueNumber}`);

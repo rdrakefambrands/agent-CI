@@ -1,0 +1,99 @@
+$schema: "http://json-schema.org/draft-07/schema#"
+title: Branch Manifest
+description: Coordination manifest for an active feature branch.
+type: object
+
+required:
+  - issue
+  - branch
+  - author
+  - mode
+  - status
+  - files_touched
+  - modules_touched
+  - description
+  - started
+  - last_updated
+
+properties:
+  issue:
+    type: integer
+    description: GitHub issue number this branch addresses.
+
+  branch:
+    type: string
+    description: Full branch name, e.g. pair/jamie/142-export-feature.
+    pattern: "^(human|pair|claude)/.+"
+
+  author:
+    type: string
+    description: GitHub username of the branch author.
+
+  mode:
+    type: string
+    enum: [solo-agent, pair, human]
+    description: |
+      solo-agent: Claude opened this branch from @claude dispatch.
+      pair: Human drove a Claude Code session.
+      human: Human wrote code without Claude writing the diff.
+
+  status:
+    type: string
+    enum: [draft, active, review, merging]
+    description: |
+      draft: Branch exists, work not started.
+      active: Work in progress.
+      review: PR is open and ready for review.
+      merging: PR is approved and being merged.
+
+  files_touched:
+    type: array
+    items:
+      type: string
+    description: Files changed on this branch relative to main. Maintained by manifest-update skill and manifest-refresh workflow.
+
+  modules_touched:
+    type: array
+    items:
+      type: string
+    description: Logical module names derived from files_touched via modules.yaml.
+
+  description:
+    type: string
+    description: One or two sentences describing what this branch does.
+
+  started:
+    type: string
+    format: date-time
+    description: ISO 8601 UTC timestamp when the branch was created.
+
+  last_updated:
+    type: string
+    format: date-time
+    description: ISO 8601 UTC timestamp of the last manifest update.
+
+  coordination_priority:
+    type: string
+    enum: [normal, refactor]
+    default: normal
+    description: |
+      normal: Standard branch, touches a bounded set of files.
+      refactor: Expected to touch broadly. Other developers should coordinate before starting work that might overlap.
+
+  blocked_by:
+    type: array
+    items:
+      oneOf:
+        - type: string
+          description: Branch name this depends on.
+        - type: integer
+          description: PR number this depends on.
+    default: []
+    description: Other branches or PRs this branch depends on landing first.
+
+  notes:
+    type: string
+    default: ""
+    description: Free-form notes for teammates. Coordination concerns, migration warnings, etc.
+
+additionalProperties: false

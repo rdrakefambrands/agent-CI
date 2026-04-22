@@ -1,0 +1,92 @@
+name: Feature
+description: New functionality or improvement
+labels: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Fill in all fields before assigning or dispatching to @claude.
+        Vague acceptance criteria = poor agent output.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem statement
+      description: What's wrong or what's needed? One or two sentences.
+      placeholder: "The export endpoint times out for result sets over 5k rows, forcing users to export in batches manually."
+    validations:
+      required: true
+
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: Testable and specific. "Works better" is not criteria.
+      placeholder: |
+        - The export endpoint returns 202 with a job ID when result set exceeds 10k rows
+        - A GET /jobs/:id endpoint returns status (pending/complete/failed) and download URL when complete
+        - The job completes within 60 seconds for up to 100k rows in the test dataset
+    validations:
+      required: true
+
+  - type: textarea
+    id: files
+    attributes:
+      label: Touched files or modules (best guess)
+      description: Approximate is fine. Used for coordination checks.
+      placeholder: |
+        src/api/export.ts
+        src/models/export_job.ts
+        src/workers/export_worker.ts
+    validations:
+      required: false
+
+  - type: textarea
+    id: tests
+    attributes:
+      label: Test strategy
+      description: What kinds of tests will verify this?
+      placeholder: "Unit tests for job status transitions, integration test for the full export flow with a real DB, manual QA of the download link."
+    validations:
+      required: true
+
+  - type: dropdown
+    id: size
+    attributes:
+      label: Size estimate
+      options:
+        - Small (under a day)
+        - Medium (one to three days)
+        - Large (more than three days)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: autonomy
+    attributes:
+      label: Autonomy label
+      description: |
+        agent:solo = well-specified, safe to @claude with review
+        agent:pair = human drives with Claude Code
+        agent:none = human writes without Claude
+      options:
+        - "agent:solo"
+        - "agent:pair"
+        - "agent:none"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: domain
+    attributes:
+      label: Domain label
+      description: Used for CODEOWNERS routing. Add your team's domains here.
+      options:
+        - "area:frontend"
+        - "area:api"
+        - "area:infra"
+        - "area:data"
+        - "area:docs"
+        - "area:other"
+    validations:
+      required: true
