@@ -1,163 +1,193 @@
 ---
-description: "Finalize a branch and open (or mark ready) a pull request. Runs manifest-update, verifies the branch is rebased on main, checks that CI has been run, generates the full PR description from the team template, and transitions the draft PR to ready-for-review."
+description: "Finalize a branch and open (or mark ready) a pull request. Auto-commits any dangling changes, runs manifest-update (creating the manifest if missing), verifies the branch is rebased on main, gathers the PR description in one prompt, and opens or transitions the PR."
 ---
 
 # Create PR Skill
 
-Transitions work from "in progress" to "ready for review." Handles all the pre-PR steps so nothing gets forgotten: manifest refresh, rebase check, CI verification, and a complete PR description.
+Transitions work from "in progress" to "ready for review." Does the full set of pre-PR steps so nothing gets forgotten: commit, manifest, rebase check, description, open/mark-ready.
+
+This skill is the **mandatory entry point for getting a PR up** — it ensures every branch has a manifest before it hits review.
 
 ## Trigger conditions
 
-- User says "create a PR", "open a PR", "mark the PR ready", "run create-pr"
-- User says the branch is done and ready for review
-- After completing a piece of work and running tests
+- User says "create a PR", "open a PR", "mark the PR ready", "run create-pr", "I'm done"
+- Work is complete and ready for review
 
 ## Do not use when
 
-- Work is not done yet (use `start-work` and keep the branch as draft)
-- The PR is already open and ready — this would reopen it as draft unnecessarily
+- Work isn't done yet (keep iterating; run `manifest-update` mid-session if you want visibility)
+- The PR is already open and ready for review (this skill is idempotent enough to re-run safely, but it's wasted motion)
 
 ## Workflow
 
-### Step 1: Run manifest-update
+### Step 1: Commit any uncommitted changes
 
-Invoke the `manifest-update` skill to refresh `files_touched` and `last_updated`. Do not skip this even if the manifest looks current.
+```bash
+git status --short
+```
 
-If manifest-update fails or the manifest is missing, stop and resolve that first.
+If there are staged or unstaged changes to tracked files (excluding manifest files, which Step 2 will handle):
 
-### Step 2: Verify rebase on main
+1. Show what changed:
+   ```bash
+   git diff --stat
+   git diff --stat --cached
+   ```
+2. Generate a concise conventional-commit message that summarises the changes (`feat(scope):`, `fix(scope):`, `refactor(scope):`, `chore(scope):`, etc. — pick based on the diff).
+3. Show the proposed message and ask: `Commit with this message? (yes / edit)`
+4. Stage and commit (add files by name — never `git add -A` or `git add .`):
+   ```bash
+   git add <specific files>
+   git commit -m "<message>"
+   ```
+
+**Never stage these files**:
+- `.env`, `.env.*`
+- `node_modules/`, build outputs
+- Anything containing secrets/credentials
+
+If the working tree is clean, skip this step silently.
+
+### Step 2: Run manifest-update
+
+Invoke the `manifest-update` skill. It will:
+- Identify the manifest filename (slashes → dashes)
+- Recompute `files_touched` from the current diff
+- Recompute `modules_touched`
+- Create the manifest from scratch if it doesn't exist
+- Commit the manifest update
+
+This means **you can call `create-pr` on a branch with no manifest** and it will Just Work.
+
+### Step 3: Verify rebase on main
 
 ```bash
 git fetch origin main
 MERGE_BASE=$(git merge-base HEAD origin/main)
-COMMITS_BEHIND=$(git rev-list --count $MERGE_BASE..origin/main)
+COMMITS_BEHIND=$(git rev-list --count "$MERGE_BASE..origin/main")
 ```
 
 If `COMMITS_BEHIND > 0`:
 ```
-The branch is <N> commits behind origin/main.
-Recommended: git rebase origin/main
-
-Rebase now? (yes / no / skip-for-now)
+Branch is <N> commits behind origin/main.
+Rebase now? (yes / no)
 ```
 
-If the user says yes, run:
+If yes:
 ```bash
 git rebase origin/main
 ```
 
-If conflicts occur, stop and report them. Do not auto-resolve.
+If conflicts occur, **stop and report**. Do not auto-resolve. Tell the user to resolve conflicts manually and re-run `create-pr` when done.
 
-### Step 3: Verify CI has run
+If the user says no, proceed but warn that the PR may need to be rebased before merge.
 
-Check if CI is passing:
+### Step 4: Push the branch
+
 ```bash
-gh pr checks
+git push -u origin HEAD
 ```
 
-If the PR has failing checks, report them:
+If the push is rejected due to non-fast-forward (e.g. after a rebase), ask the user:
 ```
-CI is not fully passing:
-  ✗ <check-name>: <status>
-
-Proceed anyway? (yes / no)
+Push was rejected. Force-push? (yes / no)
 ```
 
-If CI hasn't run yet (no checks present), note it: "No CI checks have run yet. Make sure to push first."
+Only force-push with explicit consent. Never auto-force.
 
-### Step 4: Gather PR description content
+### Step 5: Gather PR description
 
-Ask the user for the parts of the PR description that can't be derived mechanically. Present as a single prompt:
+Ask the user in one prompt:
 
 ```
-Almost ready. Fill in the following (you can answer in one message):
+Ready to open the PR. Answer all four in one message:
 
-1. Summary of changes (2-5 sentences: what changed and why)
-
-2. Test evidence (what did you run, what passed?)
-   Example: "Ran npm test — all 47 tests pass. Manually verified the export
-   flow with a 50k-row dataset."
-
-3. Review focus (what should the reviewer look at most carefully?)
-   Example: "The timeout logic in export.ts line 82 — I'm not certain
-   about the retry interval."
-
-4. Risk (anything uncertain, side effects, or worth flagging?)
-   Example: "This adds a DB migration. First deploy will take ~30 seconds."
-   Or: "None."
+1. Summary — what changed and why (2-5 sentences)
+2. Test evidence — what did you run, what passed?
+3. Review focus — what should the reviewer look at most carefully?
+4. Risk — anything uncertain, side-effectful, or worth flagging? (or: None)
 ```
 
 Wait for the user's response.
 
-### Step 5: Generate the PR description
+### Step 6: Build the PR body
 
-Get the PR's linked issue and current branch info:
-```bash
-gh pr view --json number,title,headRefName,body
-```
-
-Read the manifest to get `mode`, `issue`, and the manifest filename.
-
-Build the complete PR body:
+Check whether `.github/PULL_REQUEST_TEMPLATE.md` exists. If yes, use it as the structure and fill in the user's answers. If no, use this inline template:
 
 ```markdown
-Closes #<issue>
+<Closes #N — only if the manifest has an `issue` field>
 
 ## Autonomy mode
-- [<x if solo-agent>] Solo agent (Claude opened this PR from @claude dispatch)
-- [<x if pair>] Pair (human driving Claude Code session)
-- [<x if human>] Human only
+<one checkbox marked, based on manifest `mode`>
+- [ ] Solo agent (Claude opened this PR from @claude dispatch)
+- [ ] Pair (human driving Claude Code session)
+- [ ] Human only
 
 ## Summary
-<summary from user>
+<user's summary>
 
 ## Test evidence
-<test evidence from user>
+<user's test evidence>
 
 ## Review focus
-<review focus from user>
+<user's review focus>
 
 ## Risk
-<risk from user>
+<user's risk>
 
 ## Manifest
 `.coordination/<manifest-filename>.yaml`
 ```
 
-Show the full body to the user for review. Ask: "PR description looks right? (yes / edit)"
+Show the full body to the user and ask: `PR description looks right? (yes / edit)`
 
-### Step 6: Update the PR and mark ready
+### Step 7: Open or update the PR
 
-If the PR already exists as a draft:
+Check for an existing PR on this branch:
 ```bash
-gh pr edit --body "<full-body>"
+gh pr list --head "$(git rev-parse --abbrev-ref HEAD)" --state open --json number,isDraft
+```
+
+**If a draft PR exists** — edit its body and mark ready:
+```bash
+gh pr edit --body "<body>"
 gh pr ready
 ```
 
-If the PR doesn't exist yet:
+**If a ready PR exists** — just edit its body (don't try to re-mark-ready):
 ```bash
-gh pr create \
-  --title "<branch-title-or-issue-title>" \
-  --body "<full-body>"
+gh pr edit --body "<body>"
 ```
 
-### Step 7: Confirm
+**If no PR exists** — create one:
+```bash
+gh pr create \
+  --base main \
+  --title "<derived from branch slug or first commit subject>" \
+  --body "<body>"
+```
 
-Print a summary:
+For the title:
+- Prefer the issue title if the manifest has an `issue` field (`gh issue view <N> --json title --jq '.title'`)
+- Otherwise use the first commit subject or a humanized version of the branch slug
+- Strip Conventional Commit prefix if present (the PR title should be human-readable)
+
+### Step 8: Confirm
 
 ```
 ✓ Manifest updated
 ✓ Branch current with main
-✓ PR ready for review: <pr-url>
+✓ Branch pushed
+✓ PR open: <pr-url>
 
-The right reviewer has been auto-requested via CODEOWNERS.
+Reviewers auto-requested via CODEOWNERS.
 ```
 
 ## Example invocations
 
 ```
-"create a PR for this branch"
+"create a PR"
+"open the PR"
 "mark the PR ready"
-"I'm done — open the PR"
-"run create-pr"
+"I'm done, run create-pr"
 ```

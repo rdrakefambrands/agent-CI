@@ -1,5 +1,5 @@
 ---
-description: "Run a three-pass coordination check before starting a coding session. Checks for merged commits not yet pulled that affect intended files, open PRs from teammates that overlap intended files, and branch drift behind main. Outputs [MERGED], [ACTIVE], and [DRIFT] findings with recommended actions."
+description: "Run a coordination check before starting a coding session. Three passes: [MERGED] commits on origin/main that touch intended files, [ACTIVE] open PRs whose manifests overlap intended files, [DRIFT] commits on origin/main that touch files already changed on this branch. Surfaces information only — never auto-pulls or auto-rebases."
 ---
 
 # Coordination Check Skill
@@ -22,26 +22,41 @@ Run this at the start of every session, every time you change your intended scop
 
 ## Inputs
 
-- **Intended files or modules**: list of file paths or module names the user plans to work on
-- If not provided, run all three passes with a wildcard and report everything active (situational awareness mode)
+- **Intended files or modules** (optional): list of file paths or module names the user plans to work on
+- If not provided, run all three passes in **situational awareness mode** — report everything found across the repo
+
+## Reliability of each pass
+
+Be honest with the user about what this skill can and can't see:
+
+| Pass | Source | Reliability |
+|------|--------|------------|
+| `[MERGED]` | `git log origin/main` | **Fully reliable** — what's merged is merged |
+| `[ACTIVE]` | manifests on open PRs | **Partial coverage** — only branches that have run `create-pr` have a manifest. In-progress branches without a PR yet are invisible. Verbal coordination fills the gap. |
+| `[DRIFT]` | `git diff` against `origin/main` | **Fully reliable** — directly compares your branch to remote main |
+
+State this distinction in the output so the user knows when to trust the all-clear vs when to ask the team verbally.
 
 ## Workflow
 
 ### Preparation
 
-Determine the intended files. If the user provided them explicitly, use those. If not, ask:
-"What files or modules are you planning to work on? (Or say 'all' for a full snapshot.)"
-
-Derive the current branch name:
-```bash
-git rev-parse --abbrev-ref HEAD
+Determine the intended files. If the user provided them, use those. If not, ask:
+```
+What files or modules are you planning to work on?
+(Or say "all" / "snapshot" for a full situational awareness pass.)
 ```
 
-Note whether we're on `main` or a feature branch — this affects Pass 3.
+Determine the current branch:
+```bash
+BRANCH=$(git rev-parse --abbrev-ref HEAD)
+```
+
+Whether on `main` or a feature branch affects Pass 3 (skip Pass 3 on main).
 
 ---
 
-### Pass 1: Merged commits not yet pulled
+### Pass 1 — `[MERGED]` *(fully reliable)*
 
 Detect commits on `origin/main` that touch the intended files but aren't in the local clone.
 
@@ -57,131 +72,143 @@ git log HEAD..origin/main --name-only --pretty=format:"%H %an %ar %s"
 If on a feature branch:
 ```bash
 MERGE_BASE=$(git merge-base HEAD origin/main)
-git log $MERGE_BASE..origin/main --name-only --pretty=format:"%H %an %ar %s"
+git log "$MERGE_BASE..origin/main" --name-only --pretty=format:"%H %an %ar %s"
 ```
 
-Parse the output. For each commit, collect the list of changed files. Intersect with the intended files list.
+Parse the output. For each commit, collect changed files. Intersect with the intended file list. (In situational awareness mode, include all commits.)
 
-For each intersection, record:
+For each finding, record:
 - Commit SHA (short)
-- Author name
+- Author
 - Time ago
 - Commit subject
 - Which intended files it touched
 
-Report each as a `[MERGED]` finding.
-
 ---
 
-### Pass 2: Open PRs from other authors
+### Pass 2 — `[ACTIVE]` *(partial coverage — manifests only exist after create-pr runs)*
 
 Detect open PRs whose manifests overlap the intended files.
 
-List open PRs, excluding drafts authored by the current user:
+List open non-draft PRs (exclude the current user's own PRs):
 ```bash
 gh pr list --state open --json number,title,headRefName,author,isDraft \
-  | jq '.[] | select(.isDraft == false)'
+  | jq '.[] | select(.isDraft == false and .author.login != "'"$(gh api user --jq .login)"'")'
 ```
 
-For each open PR, derive the manifest filename by replacing `/` with `-` in the branch name and appending `.yaml`:
+For each open PR, derive the manifest filename by replacing `/` with `-` in the branch name:
 ```bash
-# Example: pair/jamie/142-export-feature → pair-jamie-142-export-feature.yaml
-MANIFEST_FILE=".coordination/$(echo $BRANCH | tr '/' '-').yaml"
+MANIFEST_FILE=".coordination/$(echo "$BRANCH" | tr '/' '-').yaml"
 ```
 
 Fetch the manifest from the PR's head ref:
 ```bash
-gh api "repos/{owner}/{repo}/contents/$MANIFEST_FILE?ref=$BRANCH_NAME" \
+gh api "repos/{owner}/{repo}/contents/$MANIFEST_FILE?ref=$BRANCH" \
   --jq '.content' | base64 -d
 ```
 
-If the manifest doesn't exist for that PR, note it as "no manifest — unable to check" and continue.
+If the manifest doesn't exist for that PR, note it: `PR #N (author): no manifest — unable to check`. Continue.
 
-Parse `files_touched` and `modules_touched` from the manifest. Intersect with intended files and modules.
+Parse `files_touched` and `modules_touched` from the manifest. Intersect with intended files/modules.
 
-For each intersection, record:
+For each finding, record:
 - PR number and title
 - Author
-- Draft status
 - Which intended files overlap
-- `coordination_priority` (if `refactor`, flag prominently)
-- `notes` field from the manifest (if present)
+- `coordination_priority` (if `refactor`, flag prominently — see below)
+- `notes` field from the manifest, if present
 
-Report each as an `[ACTIVE]` finding.
-
-If a PR has `coordination_priority: refactor`, prepend a bold warning:
-`⚠ REFACTOR IN PROGRESS — this PR is marked as broad-scope. Coordinate before proceeding.`
+**If a PR has `coordination_priority: refactor`**, prepend a bold warning to its `[ACTIVE]` line:
+```
+⚠ REFACTOR IN PROGRESS — PR #N is marked as broad-scope. Coordinate with <author> before proceeding.
+```
 
 ---
 
-### Pass 3: Branch drift (feature branches only)
+### Pass 3 — `[DRIFT]` *(fully reliable — feature branches only)*
 
-Skip this pass if currently on `main`.
-
-Detect how far behind `origin/main` the current branch is, and whether the missing commits touch files already modified on this branch.
+Skip if currently on `main`.
 
 ```bash
 git fetch origin main
 MERGE_BASE=$(git merge-base HEAD origin/main)
-COMMITS_BEHIND=$(git rev-list --count $MERGE_BASE..origin/main)
+COMMITS_BEHIND=$(git rev-list --count "$MERGE_BASE..origin/main")
 ```
 
 Get the files changed by the missing commits:
 ```bash
-git diff --name-only $MERGE_BASE origin/main
+git diff --name-only "$MERGE_BASE" origin/main > /tmp/missing-files.txt
 ```
 
 Get the files changed on the current branch:
 ```bash
-git diff --name-only $MERGE_BASE HEAD
+git diff --name-only "$MERGE_BASE" HEAD > /tmp/branch-files.txt
 ```
 
 Intersect the two sets.
 
-Report as `[DRIFT]` if:
-- The branch is more than 10 commits behind, OR
-- Any missing commits touch files already modified on this branch
+**Report as `[DRIFT]` if either is true:**
+- The branch is more than **10 commits behind** `origin/main`
+- Any missing commits touch files **already modified on this branch** (direct overlap, regardless of count)
+
+If neither, branch is "current enough" — note as `✓ Branch current` and move on.
 
 ---
 
 ### Output format
 
-Always produce structured output in this exact format:
-
 ```
-Coordination check — <list of intended files or "all files">
+Coordination check — <files, or "situational awareness">
 
-[MERGED] <file> was modified in commit <sha> (<author>, <time ago>):
-         "<commit subject>"
-         → Recommended: git pull (or git rebase origin/main if on a feature branch)
+[MERGED] (fully reliable)
+  <file> — commit <sha> by <author>, <time ago>
+  "<commit subject>"
+  → Recommended: git pull origin main (on main) or git rebase origin/main (on feature branch)
 
-[ACTIVE] PR #<number> (<author>, open) touches <file>.
-         "<PR title>"
-         Manifest note: "<notes field if present>"
-         → Recommended: coordinate with <author> before proceeding
+[ACTIVE] (partial coverage — manifests only exist for branches that have run create-pr)
+  PR #<n> by <author>: <title>
+  Overlaps on: <file list>
+  Manifest note: "<notes field, if present>"
+  → Recommended: coordinate with <author> before proceeding
 
-[DRIFT]  Branch is <N> commits behind origin/main.
-         <M> of those commits touch files on your branch: <file list>
-         → Recommended: git rebase origin/main
+  ⚠ REFACTOR IN PROGRESS — PR #M (<author>) is marked as broad-scope. Coordinate before proceeding.
+
+[DRIFT] (fully reliable)
+  Branch is <N> commits behind origin/main.
+  <M> of those commits touch files on your branch: <file list>
+  → Recommended: git rebase origin/main
 
 ---
-Summary: <N> merged-conflict risk(s), <N> active overlap(s), <drift present / branch current>
+Summary:
+  <N> merged-conflict risk(s) — pull or rebase to incorporate
+  <N> active overlap(s) — verbal coordination needed
+  Drift: <none | N commits behind, M overlapping>
+
+Reminder: Pass 2 sees only PR manifests. Teammates with in-progress
+branches that haven't run create-pr yet are invisible to this check.
+Ask in chat if you're touching a hot area.
 ```
 
-If nothing is found across all three passes:
+If all passes are clean:
 ```
 Coordination check — <files>
 
-✓ No merged conflicts, no active overlaps, branch current.
+✓ No merged conflicts on your intended files
+✓ No active PR overlaps (Pass 2 partial — only sees branches with manifests)
+✓ Branch current with main
+
 Safe to proceed.
 ```
 
+---
+
 ### Important constraints
 
-- Never auto-pull, auto-rebase, or auto-abort. Surface the information only. The user decides what to do.
-- Never modify any files during this check.
+- **Never auto-pull, auto-rebase, or auto-abort.** Surface information only. The user decides what to do.
+- **Never modify any files** during this check.
 - If `gh` commands fail due to auth, report it and suggest `gh auth status`.
-- If a manifest is malformed or missing for an open PR, note it rather than skipping silently.
+- If a manifest is malformed or missing for an open PR, note it explicitly rather than skipping silently.
+- If the user is on `main`, Pass 3 is skipped and the output should say so.
 
 ## Example invocations
 
@@ -190,4 +217,16 @@ Safe to proceed.
 "run coordination-check before I start"
 "is anyone else working on the auth middleware?"
 "give me a full snapshot of what's active"
+"coordination check — situational awareness"
 ```
+
+## Project-specific extensions (optional)
+
+Some teams add a **Pass 4 — post-merge deployment verification** that runs after a merge to `main` lands. The pattern:
+
+1. Inspect the latest run of the project's deploy workflow (e.g. `gh run list --workflow=deploy.yml`)
+2. Classify: `[DEPLOY-RUNNING]`, `[DEPLOY-OK]`, `[DEPLOY-FAILED]`
+3. Detect concurrent-merge race conditions (multiple commits to `main` within a short window, multiple deploy runs overlapping) → `[DEPLOY-RACE]`
+4. Only declare the merge complete if the deploy succeeded and no race was detected
+
+This is project-specific (deploy workflow name, race window, success criteria all vary). Implement it in a per-repo override of this skill if needed — don't add it to the kit version.

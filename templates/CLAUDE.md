@@ -9,49 +9,66 @@ Risk profile: [RISK_PROFILE] | Autonomy posture: [AUTONOMY_POSTURE]
 
 ## Coordination protocol (NON-NEGOTIABLE)
 
+Three skills, in this order:
+
+```
+coordination-check → start-work → [write code] → create-pr
+```
+
+That's the whole required flow. `manifest-update` and `claim-issue` exist but are optional.
+
 **At the start of every coding session:**
-1. Run the `coordination-check` skill with the files you intend to touch.
-2. Resolve any `[MERGED]`, `[ACTIVE]`, or `[DRIFT]` findings before writing code.
+1. Run `coordination-check` with the files you intend to touch (or "all" for a full snapshot).
+2. Resolve any `[MERGED]` or `[DRIFT]` findings before writing code. Surface `[ACTIVE]` findings to the relevant teammate.
 
-**When starting any new piece of work:**
-1. Run `claim-issue` to verify the issue is assigned and acceptance criteria are clear.
-2. Run `coordination-check` on the files the issue touches.
-3. Run `start-work` — it creates the branch, writes the manifest, and opens the draft PR.
-4. Never push a branch without a manifest at `.coordination/<branch>.yaml`.
+**When starting a new piece of work:**
+1. Run `start-work`. One question: new branch or existing? It creates the branch and gets out of your way.
+2. The manifest is **not** written at this stage — it's deferred to `create-pr`. If you want teammates' Pass 2 to see your in-progress files before then, run `manifest-update` after your first commit.
 
-**Before every push:**
-1. Run `manifest-update` to refresh `files_touched` in the manifest.
-
-**Before requesting review:**
-1. Run `create-pr` — it handles the rebase check, final manifest update, and PR description.
+**When ready for review:**
+1. Run `create-pr`. It auto-commits any dangling changes, runs `manifest-update` (creating the manifest if missing), verifies you're rebased on main, asks for the description in one prompt, and opens or marks the PR ready.
 
 **Never commit directly to main. Never merge your own PR.**
 
+> **Why the manifest is deferred to `create-pr`:** in practice, you don't know which files you'll touch until you've started touching them. Writing a manifest at branch-creation time meant either guessing wrong or stalling on the question. Deferring it to PR time means the manifest reflects reality, not intent.
+
 ---
 
-## Using skills
+## Stateless skills + context-clearing
 
-Before implementing a multi-step workflow from scratch, check `.claude/skills/` for an existing skill. If one applies, use it. Skills encode the team's conventions; reimplementing them leads to drift.
+Each skill reads its state from git and the filesystem at invocation time — they don't depend on conversation context. This means you can (and should) clear context between sessions to preserve the context window for the work that matters.
 
-If a skill seems close but doesn't quite fit, say so rather than silently going off-script. The skill may need updating.
+A common pattern:
 
-Available skills:
-- `claim-issue` — intake a GitHub issue before starting
-- `coordination-check` — three-pass collision check
-- `start-work` — create branch + manifest + draft PR
-- `manifest-update` — refresh manifest before push
-- `create-pr` — finalize description and mark PR ready
+```
+Session 1: coordination-check → resolve findings → clear context
+Session 2: start-work → [write code] → create-pr
+```
+
+`start-work` and `create-pr` don't need anything from the `coordination-check` conversation — the resolved git state persists in the repo, not in the chat.
+
+---
+
+## Optional skills
+
+- **`claim-issue`** — assigns a GitHub issue to you and verifies acceptance criteria are clear. Useful for formal tickets; not needed for ad-hoc work.
+- **`manifest-update`** — refreshes the manifest with the current diff. Useful mid-session if you want teammates' `coordination-check` Pass 2 to see your in-progress files. `create-pr` runs it automatically, so it's only needed for explicit mid-session visibility.
 
 ---
 
 ## Branch naming
 
-Three prefixes only:
-- `human/<name>/<issue>-<slug>` — developer writing code directly
-- `pair/<name>/<issue>-<slug>` — developer driving a Claude Code session
-- `claude/<issue>-<slug>` — GitHub Action created from @claude dispatch
+Three prefixes:
 
-Examples: `human/alex/142-fix-timezone-bug`, `pair/jamie/156-add-export-feature`, `claude/161-backfill-tests`
+- `pair/<github-username>/<slug>` — developer driving a Claude Code session (most common)
+- `human/<github-username>/<slug>` — developer writing code directly, no Claude in the diff
+- `claude/<slug>` — branch opened by `@claude` GitHub Action (only when `claude-dispatch.yml` is enabled)
+
+The `<slug>` is a short kebab-case description. **An issue number prefix is optional**:
+- `pair/rdrake/142-fix-export-timeout` — slug starts with issue number
+- `pair/rdrake/fix-export-timeout` — no formal issue, ad-hoc work
+
+Both are valid. `create-pr` adds `Closes #N` to the PR body only when the manifest has an `issue` field (auto-derived from the slug prefix when it's numeric).
 
 ---
 
@@ -62,14 +79,16 @@ Conventional Commits: `type(scope): subject`
 Types: `feat`, `fix`, `refactor`, `test`, `docs`, `chore`
 Keep subject under 72 characters. No period at the end.
 
+`create-pr` will generate Conventional Commit messages automatically when it auto-commits dangling changes.
+
 ---
 
 ## PR requirements
 
-- Every PR must link to its issue with `Closes #N` in the body.
+- Every PR must link to its issue with `Closes #N` in the body when an issue exists. `create-pr` handles this.
 - Squash-merge only. One logical change per PR.
 - Exactly one non-author approval required before merge.
-- Manifest must be valid (enforced by CI).
+- Manifest must be valid (enforced by CI via `manifest-enforcement.yml`).
 - Branch must be rebased on current main before merge.
 
 ---
@@ -88,16 +107,35 @@ Include test evidence in the PR description — what you ran and what passed.
 - Never modify `.coordination/schema.yaml` without all team members reviewing.
 - Never modify `.github/workflows/` without explicit user confirmation in the session.
 - Never self-approve a PR, even for trivial changes.
+- Never `git add -A` or `git add .` — stage files by name. Skills already follow this rule.
 - [ADD TEAM-SPECIFIC FORBIDDEN PATTERNS HERE]
+
+---
+
+## The manifest in brief
+
+Every branch that goes through `create-pr` gets a manifest at `.coordination/<branch-with-slashes-to-dashes>.yaml`. Slashes in the branch name are flattened to dashes:
+
+| Branch | Manifest path |
+|---|---|
+| `pair/rdrake/142-fix-foo` | `.coordination/pair-rdrake-142-fix-foo.yaml` |
+| `claude/156-backfill` | `.coordination/claude-156-backfill.yaml` |
+| `human/jamie/export-csv` | `.coordination/human-jamie-export-csv.yaml` |
+
+You do not hand-edit `files_touched` or `modules_touched` — those are derived from `git diff origin/main` by `manifest-update` and the CI `manifest-refresh` workflow.
+
+`coordination_priority: refactor` is the escape hatch for branches that touch broadly. Other teammates' `coordination-check` will flag your PR prominently.
+
+`blocked_by: [142]` declares PR dependencies.
 
 ---
 
 ## See also
 
 - `.coordination/schema.yaml` — manifest format and required fields
-- `.coordination/modules.yaml` — path-to-module mapping
+- `.coordination/modules.yaml` — path-to-module mapping for collision detection
 - `.github/CODEOWNERS` — who reviews what
-- `docs/` — additional team docs if present
+- `docs/agent-ci.md` (if present) — full overview of the coordination system
 
 <!-- Directory-scoped CLAUDE.md files can be added at any subdirectory.
      They are loaded in addition to this file when Claude is working in that directory.

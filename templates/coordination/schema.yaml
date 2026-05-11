@@ -1,28 +1,42 @@
 $schema: "http://json-schema.org/draft-07/schema#"
 title: Branch Manifest
-description: Coordination manifest for an active feature branch.
+description: |
+  Coordination manifest for an active feature branch.
+
+  The manifest file lives at .coordination/<branch-with-slashes-to-dashes>.yaml.
+  Example: branch `pair/rdrake/142-fix-foo` → `.coordination/pair-rdrake-142-fix-foo.yaml`.
+  The slash-to-dash transformation is mandatory — branch names cannot be used
+  directly as path segments.
+
+  Manifests are typically created when `create-pr` runs (via the embedded
+  `manifest-update` step). `start-work` does not write a manifest — work
+  begins as soon as the branch exists, and the manifest is filled in from
+  the actual diff at PR time.
+
 type: object
 
 required:
-  - issue
   - branch
   - author
   - mode
   - status
   - files_touched
   - modules_touched
-  - description
   - started
   - last_updated
 
 properties:
   issue:
     type: integer
-    description: GitHub issue number this branch addresses.
+    description: |
+      GitHub issue number this branch addresses. Optional — branches
+      can exist for ad-hoc work, refactors, or doc updates without a
+      tracked issue. When present, `create-pr` will add `Closes #N`
+      to the PR body.
 
   branch:
     type: string
-    description: Full branch name, e.g. pair/jamie/142-export-feature.
+    description: Full branch name, e.g. pair/jamie/142-export-feature or pair/rdrake/fix-filter-bug.
     pattern: "^(human|pair|claude)/.+"
 
   author:
@@ -60,7 +74,11 @@ properties:
 
   description:
     type: string
-    description: One or two sentences describing what this branch does.
+    default: ""
+    description: |
+      One or two sentences describing what this branch does. May be empty
+      at manifest-creation time; fill in before requesting review via
+      `create-pr`.
 
   started:
     type: string
