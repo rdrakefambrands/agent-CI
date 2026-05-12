@@ -5,10 +5,17 @@ This repo is a bootstrapper for the agent-ci coordination system. It contains th
 ## What this repo is
 
 - `.claude/skills/` — the six coordination skills, including `init`
-- `templates/` — files that `init` copies and customizes into target repos
+- `templates/` — files that `init` copies and customizes into target repos:
+  - `CLAUDE.md` — the filled-in-style root template (init substitutes placeholders against this)
+  - `CLAUDE-TEMPLATE.md` — the guidance-annotated reference (init ships this verbatim to target's `docs/`)
+  - `coordination/schema.yaml` — the manifest schema
+  - `source-of-truth/` — six stub templates for the per-domain canonical docs (`README`, `ARCHITECTURE`, `DATA-MODEL`, `API-REFERENCE`, `MODULE-TEMPLATE`)
+  - `github/` — PR template, issue templates, CODEOWNERS skeleton
 - `README.md` — the methodology, the quick start, the rationale for what's intentionally absent
 
 This is **not** a typical application repo. The coordination skills here (`coordination-check`, `start-work`, etc.) are for use in target repos, not for coordinating work on this kit itself.
+
+`init` produces three things in a target repo: (1) a tailored CLAUDE.md, (2) a scaffolded `docs/source-of-truth/` with per-domain stubs, (3) the coordination system + GitHub plumbing. Brownfield repos are handled by prompting for merge strategy on existing files rather than overwriting silently.
 
 ## Working on the kit
 

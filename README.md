@@ -4,14 +4,34 @@ A small bootstrapper + a canonical home for six coordination skills, shared acro
 
 ## What this kit gives you
 
-Run `init` against any target repo and you get:
+Run `init` against any target repo and you get a full development scaffolding:
 
-- **6 coordination skills** in `.claude/skills/` — `coordination-check`, `start-work`, `create-pr`, `manifest-update`, `claim-issue`, plus a copy of `init` itself
-- **`.coordination/schema.yaml`** + **`.coordination/modules.yaml`** — manifest schema and a path-to-module map customized to the repo's directory layout
-- **`CLAUDE.md`** — repo-root team contract, with the coordination protocol prepended (or written from scratch if there's no existing file)
-- **`.github/`** — PR template, issue templates, and a `CODEOWNERS` skeleton ready for real usernames
+**1. Project-context CLAUDE.md** — auto-populated from discovery:
+- Stack table (versions detected from `package.json` / `pyproject.toml` / `go.mod`)
+- Architecture table (one row per major domain, linked to its source-of-truth doc)
+- Repo layout, environment variables, dev URLs
+- Critical rules with the coordination protocol distilled to a single bullet
+- Self-healing rules (documentation maintenance, anti-pattern capture)
 
-That's it. No GitHub Actions, no enforcement workflows, no Claude API integration.
+**2. Source-of-truth scaffolding** at `docs/source-of-truth/`:
+- `README.md` — index of canonical docs + rules + verification status
+- `ARCHITECTURE.md` — system layers, module boundaries (populated from `modules.yaml`)
+- `DATA-MODEL.md` (if a DB schema is detected) — enums, tables, migrations, schema drift
+- `API-REFERENCE.md` (if routes are detected) — route summary, server actions, REST, client hooks
+- One per-domain stub (e.g., `AUTH-AND-ROLES.md`, `INTEGRATIONS.md`) generated from a generic template
+- All stubs marked `Verification pending — populate from code`
+
+**3. Coordination system** at `.coordination/` + `.claude/skills/`:
+- Manifest schema and a path-to-module map customized to the repo's directory layout
+- All six coordination skills (`coordination-check`, `start-work`, `create-pr`, `manifest-update`, `claim-issue`, `init`)
+
+**4. GitHub plumbing** at `.github/`:
+- PR template, feature/bug issue templates, CODEOWNERS skeleton
+
+**5. Structural reference** at `docs/CLAUDE-TEMPLATE.md`:
+- A guidance-annotated copy of the CLAUDE.md template so future structural extensions have a reference
+
+No GitHub Actions, no enforcement workflows, no Claude API integration — skills-only by design. **Brownfield-safe:** existing `CLAUDE.md` is preserved (you choose merge strategy), existing `docs/source-of-truth/` is preserved (fill-missing by default).
 
 ## Quick start
 
