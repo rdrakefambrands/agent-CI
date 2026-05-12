@@ -1,0 +1,47 @@
+# EditorConfig — cross-editor formatting baseline
+# https://editorconfig.org
+
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 2
+
+# Markdown — preserve trailing whitespace (used for line breaks)
+[*.md]
+trim_trailing_whitespace = false
+
+# Makefiles require tabs
+[Makefile]
+indent_style = tab
+
+# Python — PEP 8
+[*.py]
+indent_size = 4
+
+# Go uses tabs
+[*.go]
+indent_style = tab
+indent_size = 4
+
+# Shell scripts — 2 spaces, common convention
+[*.{sh,bash,zsh}]
+indent_size = 2
+
+# YAML — 2 spaces (deeper nesting reads poorly at 4)
+[*.{yml,yaml}]
+indent_size = 2
+
+# JSON — 2 spaces
+[*.json]
+indent_size = 2
+
+# Generated lock files — leave alone
+[{package-lock.json,yarn.lock,pnpm-lock.yaml,Cargo.lock,Gemfile.lock,poetry.lock,uv.lock}]
+insert_final_newline = ignore
+trim_trailing_whitespace = false
+indent_size = unset
