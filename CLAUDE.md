@@ -1,42 +1,31 @@
 # Agent-CI Kit
 
-This is the agent-ci kit repo — a reusable tool for bootstrapping other repositories with the full agent-ci coordination system.
+This repo is a bootstrapper for the agent-ci coordination system. It contains the canonical versions of six coordination skills and the `init` flow that installs them into a target repo. See [README.md](README.md) for the full pitch.
 
 ## What this repo is
 
-This repo contains:
-- `.claude/skills/` — coordination skills, including `init` which bootstraps target repos
+- `.claude/skills/` — the six coordination skills, including `init`
 - `templates/` — files that `init` copies and customizes into target repos
-- `*.md` docs — the methodology and system design reference
+- `README.md` — the methodology, the quick start, the rationale for what's intentionally absent
 
-This is NOT a typical application repo. The skills here are for setting up OTHER repos, not for coordinating work on this repo itself.
+This is **not** a typical application repo. The coordination skills here (`coordination-check`, `start-work`, etc.) are for use in target repos, not for coordinating work on this kit itself.
 
-## Working in this repo
+## Working on the kit
 
-When making changes to skills or templates:
-- The `coordination-check`, `start-work`, `manifest-update`, and `create-pr` skills are for use in TARGET repos, not here
-- Do not create `.coordination/` manifests for work done in this repo
-- Standard git workflow applies: branch, commit, PR — but without the coordination overhead that target repos use
+Standard git workflow: branch, commit, PR. No `.coordination/<branch>.yaml` manifests — that machinery is for target repos.
 
-The `init` skill IS meant to be run from here, pointed at a target repo path.
+- The `init` skill IS meant to run from here, pointed at a target repo path.
+- The other coordination skills travel with the target repo. Don't run them against the kit.
+- When you change a skill, test it against a real target repo before merging.
 
-## Key directories
+## Key paths
 
-- `.claude/skills/init/` — the entry point; reads from `templates/` and deploys to a target repo
-- `.claude/skills/` (all others) — operational skills that get copied to target repos
+- `.claude/skills/init/` — the entry point; reads from `templates/` and writes to a target repo
+- `.claude/skills/<other>/` — operational skills that get copied to target repos
 - `templates/CLAUDE.md` — the root CLAUDE.md template deployed to target repos (has placeholders)
-- `templates/coordination/schema.yaml` — the manifest schema; edit carefully, it validates all manifests
-- `templates/github/workflows/` — the five GitHub Actions workflows deployed to target repos
+- `templates/coordination/schema.yaml` — the manifest schema
+- `templates/github/` — PR template, issue templates, CODEOWNERS skeleton
 
-## Updating skills or templates
+## Lean by design
 
-Changes here propagate to new `init` runs. Repos already bootstrapped need to be updated manually (or re-run the parts of `init` that copy skills). When making meaningful changes, bump the version comment at the top of the relevant SKILL.md and note what changed.
-
-## Docs
-
-The numbered `.md` files at the root are the methodology reference. Read them in order the first time:
-- `01-methodology.md` — the working methodology (branches, PRs, rituals)
-- `02-coordination-system.md` — manifest spec and coordination-check detail
-- `03-claude-md-and-skills.md` — CLAUDE.md hierarchy and skill catalog design
-- `04-github-actions.md` — all five workflows, branch protection, CODEOWNERS, secrets
-- `05-rollout-checklist.md` — week-by-week rollout tasks with exit criteria
+This kit deliberately ships no GitHub Actions workflows. Two repos that use it tried the workflow-enforced variant and removed it. If you're tempted to add enforcement back, do it in a specific target repo for a specific failure mode — don't bake it into the kit.

@@ -3,11 +3,11 @@
 [PROJECT_DESCRIPTION_LINE_2]
 [PROJECT_DESCRIPTION_LINE_3]
 
-Risk profile: [RISK_PROFILE] | Autonomy posture: [AUTONOMY_POSTURE]
+Risk profile: [RISK_PROFILE]
 
 ---
 
-## Coordination protocol (NON-NEGOTIABLE)
+## Coordination protocol
 
 Three skills, in this order:
 
@@ -28,9 +28,11 @@ That's the whole required flow. `manifest-update` and `claim-issue` exist but ar
 **When ready for review:**
 1. Run `create-pr`. It auto-commits any dangling changes, runs `manifest-update` (creating the manifest if missing), verifies you're rebased on main, asks for the description in one prompt, and opens or marks the PR ready.
 
-**Never commit directly to main. Never merge your own PR.**
+**Never commit directly to main. Never merge your own PR without explicit team approval.**
 
 > **Why the manifest is deferred to `create-pr`:** in practice, you don't know which files you'll touch until you've started touching them. Writing a manifest at branch-creation time meant either guessing wrong or stalling on the question. Deferring it to PR time means the manifest reflects reality, not intent.
+
+> **Why there's no CI enforcement:** this system is advisory by design. Manifest validity, branch-naming, and PR discipline are social contracts, not server-side gates. Earlier versions of this kit shipped enforcement workflows; real usage in two repos found they added more friction than safety. If a concrete failure mode demands enforcement later, add the specific workflow for the specific problem — don't add workflows preemptively.
 
 ---
 
@@ -62,7 +64,7 @@ Three prefixes:
 
 - `pair/<github-username>/<slug>` — developer driving a Claude Code session (most common)
 - `human/<github-username>/<slug>` — developer writing code directly, no Claude in the diff
-- `claude/<slug>` — branch opened by `@claude` GitHub Action (only when `claude-dispatch.yml` is enabled)
+- `claude/<slug>` — reserved for a future GitHub-Action-created branch (not currently wired)
 
 The `<slug>` is a short kebab-case description. **An issue number prefix is optional**:
 - `pair/rdrake/142-fix-export-timeout` — slug starts with issue number
@@ -87,9 +89,8 @@ Keep subject under 72 characters. No period at the end.
 
 - Every PR must link to its issue with `Closes #N` in the body when an issue exists. `create-pr` handles this.
 - Squash-merge only. One logical change per PR.
-- Exactly one non-author approval required before merge.
-- Manifest must be valid (enforced by CI via `manifest-enforcement.yml`).
-- Branch must be rebased on current main before merge.
+- At least one non-author approval before merge. Branch protection on `main` should enforce this.
+- Branch must be rebased on current `main` before merge.
 
 ---
 
@@ -105,8 +106,7 @@ Include test evidence in the PR description — what you ran and what passed.
 
 - Never commit secrets, API keys, or credentials.
 - Never modify `.coordination/schema.yaml` without all team members reviewing.
-- Never modify `.github/workflows/` without explicit user confirmation in the session.
-- Never self-approve a PR, even for trivial changes.
+- Never self-approve a PR without explicit team agreement.
 - Never `git add -A` or `git add .` — stage files by name. Skills already follow this rule.
 - [ADD TEAM-SPECIFIC FORBIDDEN PATTERNS HERE]
 
@@ -122,7 +122,7 @@ Every branch that goes through `create-pr` gets a manifest at `.coordination/<br
 | `claude/156-backfill` | `.coordination/claude-156-backfill.yaml` |
 | `human/jamie/export-csv` | `.coordination/human-jamie-export-csv.yaml` |
 
-You do not hand-edit `files_touched` or `modules_touched` — those are derived from `git diff origin/main` by `manifest-update` and the CI `manifest-refresh` workflow.
+You do not hand-edit `files_touched` or `modules_touched` — those are derived from `git diff origin/main` by `manifest-update` (called automatically from `create-pr`).
 
 `coordination_priority: refactor` is the escape hatch for branches that touch broadly. Other teammates' `coordination-check` will flag your PR prominently.
 
@@ -135,7 +135,6 @@ You do not hand-edit `files_touched` or `modules_touched` — those are derived 
 - `.coordination/schema.yaml` — manifest format and required fields
 - `.coordination/modules.yaml` — path-to-module mapping for collision detection
 - `.github/CODEOWNERS` — who reviews what
-- `docs/agent-ci.md` (if present) — full overview of the coordination system
 
 <!-- Directory-scoped CLAUDE.md files can be added at any subdirectory.
      They are loaded in addition to this file when Claude is working in that directory.
