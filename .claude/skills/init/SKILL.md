@@ -304,6 +304,9 @@ Read each file from `templates/` and write to the target repo:
 | `templates/github/ISSUE_TEMPLATE/bug.yml` | `.github/ISSUE_TEMPLATE/bug.yml` |
 | `templates/CLAUDE-TEMPLATE.md` | `docs/CLAUDE-TEMPLATE.md` (reference doc — preserved verbatim) |
 | `templates/worktreeinclude` | `.worktreeinclude` (parallel-session worktrees — see below) |
+| `templates/CONTRIBUTING.md` | `CONTRIBUTING.md` (brownfield: skip if one exists) |
+| `templates/github/workflows/ci.yml` | `.github/workflows/ci.yml` (correctness gate — adjust commands to the detected stack; brownfield: skip if one exists) |
+| `templates/github/workflows/zizmor.yml` | `.github/workflows/zizmor.yml` (workflow security lint) |
 
 **Customize `.worktreeinclude`:** replace `[EXTRA_ENV_FILES]` with any additional gitignored env/config filenames discovered in Step 2 beyond `.env` / `.env.local` (e.g. `.env.development.local`, `config/secrets.json`); drop the placeholder line if there are none. Brownfield: if `.worktreeinclude` already exists, leave it untouched.
 
@@ -342,13 +345,25 @@ instructs the agent to read CLAUDE.md, where `[TEST_COMMAND]` already lives.
 `.github/workflows/`, do not overwrite. List the conflicts and ask whether to
 skip, overwrite, or install under a `.new` suffix for manual merge.
 
-### Step 9: Copy all skills
+### Step 9: Copy skills (per-skill, never blanket)
+
+Copy skill-by-skill with an exists-check — a blanket `cp -r` silently
+overwrites a target's customized skills, and divergence is normal (Heimdall's
+skills evolved far past the kit's):
 
 ```bash
-cp -r .claude/skills/. <target>/.claude/skills/
+for s in .claude/skills/*/; do
+  name=$(basename "$s")
+  if [ -d "<target>/.claude/skills/$name" ]; then
+    echo "SKIP $name (exists in target — review manually if you want the kit's version)"
+  else
+    cp -r "$s" "<target>/.claude/skills/$name"
+  fi
+done
 ```
 
-This includes the init skill itself.
+This includes the init skill itself. List the skipped skills in the final
+report so the human can diff them deliberately.
 
 ### Step 10: Write all generated files
 

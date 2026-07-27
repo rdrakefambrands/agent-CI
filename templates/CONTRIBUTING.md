@@ -18,14 +18,14 @@ That's the whole required path. Two more skills are optional:
 - `claim-issue` — when picking up a tracked GitHub issue
 - `manifest-update` — when you want mid-session visibility before the PR is open
 
-Full reference: [`docs/source-of-truth/AGENT-CI.md`](docs/source-of-truth/AGENT-CI.md) (if present) or the kit at [`github.com/rdrakefambrands/agent-CI`](https://github.com/rdrakefambrands/agent-CI).
+Full reference: the kit at [`github.com/rdrakefambrands/agent-CI`](https://github.com/rdrakefambrands/agent-CI) (its README is the methodology).
 
 ## Branch naming
 
 Three prefixes:
 - `pair/<github-username>/<slug>` — Claude Code session (most common)
 - `human/<github-username>/<slug>` — coding without Claude
-- `claude/<slug>` — reserved for future `@claude` dispatch
+- `claude/<slug>` — created by the GitHub-Action agents (the auto-fix worker uses `claude/issue-<n>`)
 
 Issue number prefix in the slug is optional. `pair/rdrake/142-fix-foo` and `pair/rdrake/fix-foo` are both valid.
 

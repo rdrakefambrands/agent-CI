@@ -121,7 +121,7 @@ If `create-pr` called this skill, return — the parent flow handles the next st
 - Does not push to origin (caller's responsibility)
 - Does not open or modify a PR
 - Does not change `status`, `mode`, `author`, `issue`, `description`, `intended_scope`, `coordination_priority`, `blocked_by`, or `notes` once they're set — those are hand-maintained
-- Does not validate against `.coordination/schema.yaml` (that's the `manifest-enforcement` workflow's job)
+- Does not validate against `.coordination/schema.yaml` — nothing does; the kit deliberately ships no coordination-enforcement workflows. The schema documents the contract.
 
 ## Example invocations
 

@@ -1,9 +1,12 @@
 # Platform Infrastructure (Bicep)
 
-The standard FamBrands app backend as declarative Bicep — the replacement for
-per-app imperative `az` provisioning scripts. `init` substitutes the `{{...}}`
-placeholders in `params/*.bicepparam` and deploys this into a target repo's
-Azure resource group(s).
+A hardened app-backend baseline as declarative Bicep — a replacement for
+per-app imperative `az` provisioning scripts.
+
+> **Manual template — `init` does not touch this directory.** Copy it into a
+> target repo and parameterize by hand: fill the `{{...}}` placeholders in
+> `params/*.bicepparam`, then follow the deploy order below. (An earlier draft
+> claimed init substitutes and deploys this; it never did.)
 
 ## What it provisions
 
@@ -25,10 +28,11 @@ Per **stage** (`staging` + `prod`, via `main.bicep`):
 | Container App (API) | `ca-<app>-api-<stage>` | KV-backed secrets, App Insights wired, autoscale |
 | Static Web App (web) | `swa-<app>-<stage>` | Free (staging) / Standard (prod) |
 
-## Hardening choices (baseline > current Heimdall state)
+## Hardening choices
 
-These promote the *direction* Heimdall's 2026-05 security remediation moved
-toward into the default baseline, so no new app ships the legacy posture:
+These bake a hardened default posture in, so no new app ships the legacy
+patterns (company-specific remediation history lives in the origin repo's
+internal notes, not in this kit):
 
 - **Key Vault RBAC mode**, not access policies. Workloads get the built-in
   `Key Vault Secrets User` role; secret values resolve via managed identity.
@@ -55,11 +59,11 @@ inside an App Service they'd use `@Microsoft.KeyVault(SecretUri=...)` references
 
 ## Staging model
 
-Shared Supabase project across stages, discriminated by a `production` data
+Shared database project across stages, discriminated by a `production` data
 flag (the `STAGING_MODE` env var is injected here: `true` for staging, `false`
-for prod). Compute/secrets are fully separate per stage. The API's
-`staging-filter` helper (platform code layer) reads `STAGING_MODE` to scope
-every user-facing query — see `templates/platform/api/`.
+for prod). Compute/secrets are fully separate per stage. Your API layer must
+read `STAGING_MODE` and scope every user-facing query accordingly — that code
+is app-specific and not part of this template.
 
 ## Deploy order
 
@@ -79,7 +83,7 @@ az deployment group create -g rg-<app> -f main.bicep -p params/prod.bicepparam
 az keyvault secret set --vault-name <kv> --name supabase-url --value "..."
 #    ...repeat for the contract + app secrets
 
-# 4. CI pushes the real API image + SWA build (see platform/github workflows)
+# 4. CI pushes the real API image + SWA build (wire your repo's own deploy workflows)
 ```
 
 Preview any change without applying: append `--what-if` to a deployment command.
