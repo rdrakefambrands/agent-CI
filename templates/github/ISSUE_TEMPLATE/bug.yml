@@ -1,12 +1,16 @@
 name: Bug
 description: Something is broken
-labels: ["bug"]
+# Every new issue enters the pipeline in the safe state: agent:needs-input
+# means a plan-agent pass + a human decision before any code runs. Triage
+# upgrades to agent:auto-fix when its rubric passes.
+labels: ["bug", "agent:needs-input"]
 body:
   - type: markdown
     attributes:
       value: |
-        Fill in all fields. A bug issue with a known root cause and clear fix is a strong
-        candidate for agent:solo. One with unclear cause should be agent:pair or agent:none.
+        Fill in all fields. A bug with a known root cause, clear acceptance criteria,
+        and no design decisions is a strong candidate for the auto-fix agent —
+        triage upgrades the label when its rubric passes.
 
   - type: textarea
     id: problem
@@ -64,27 +68,7 @@ body:
     validations:
       required: false
 
-  - type: dropdown
-    id: autonomy
-    attributes:
-      label: Autonomy label
-      options:
-        - "agent:solo"
-        - "agent:pair"
-        - "agent:none"
-    validations:
-      required: true
-
-  - type: dropdown
-    id: domain
-    attributes:
-      label: Domain label
-      options:
-        - "area:frontend"
-        - "area:api"
-        - "area:infra"
-        - "area:data"
-        - "area:docs"
-        - "area:other"
-    validations:
-      required: true
+# NOTE: no autonomy/domain dropdowns. Issue-form dropdowns render into the
+# issue BODY — GitHub never turns them into labels, so triage (which reads
+# labels) couldn't see them. Routing happens via the top-level `labels:` key
+# above; `area:*` tags are optional and applied by hand when useful.

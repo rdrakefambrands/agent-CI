@@ -31,10 +31,13 @@ permissions:
 jobs:
   triage:
     # Skip if we (or the agent) already routed this issue, and skip PRs.
+    # agent:in-review is in the skip list so an issue whose auto-fix label was
+    # removed mid-flight doesn't get re-triaged while its PR is still open.
     if: >
       github.event.issue.pull_request == null &&
       !contains(join(github.event.issue.labels.*.name, ','), 'agent:auto-fix') &&
       !contains(join(github.event.issue.labels.*.name, ','), 'agent:needs-input') &&
+      !contains(join(github.event.issue.labels.*.name, ','), 'agent:in-review') &&
       !contains(join(github.event.issue.labels.*.name, ','), 'agent:done') &&
       !contains(join(github.event.issue.labels.*.name, ','), 'agent:hold')
     runs-on: ubuntu-latest

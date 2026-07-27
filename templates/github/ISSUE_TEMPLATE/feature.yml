@@ -1,12 +1,14 @@
 name: Feature
 description: New functionality or improvement
-labels: []
+# Every new issue enters the pipeline in the safe state: agent:needs-input
+# means a plan-agent pass + a human decision before any code runs. Triage
+# upgrades to agent:auto-fix when its rubric passes.
+labels: ["agent:needs-input"]
 body:
   - type: markdown
     attributes:
       value: |
-        Fill in all fields before assigning or dispatching to @claude.
-        Vague acceptance criteria = poor agent output.
+        Fill in all fields. Vague acceptance criteria = poor agent output.
 
   - type: textarea
     id: problem
@@ -61,32 +63,7 @@ body:
     validations:
       required: true
 
-  - type: dropdown
-    id: autonomy
-    attributes:
-      label: Autonomy label
-      description: |
-        agent:solo = well-specified, safe to @claude with review
-        agent:pair = human drives with Claude Code
-        agent:none = human writes without Claude
-      options:
-        - "agent:solo"
-        - "agent:pair"
-        - "agent:none"
-    validations:
-      required: true
-
-  - type: dropdown
-    id: domain
-    attributes:
-      label: Domain label
-      description: Used for CODEOWNERS routing. Add your team's domains here.
-      options:
-        - "area:frontend"
-        - "area:api"
-        - "area:infra"
-        - "area:data"
-        - "area:docs"
-        - "area:other"
-    validations:
-      required: true
+# NOTE: no autonomy/domain dropdowns. Issue-form dropdowns render into the
+# issue BODY — GitHub never turns them into labels, so triage (which reads
+# labels) couldn't see them. Routing happens via the top-level `labels:` key
+# above; `area:*` tags are optional and applied by hand when useful.
