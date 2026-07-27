@@ -1,10 +1,10 @@
 ---
-description: "Bootstrap a target repository with the agent-ci coordination system PLUS a project-context-rich CLAUDE.md and a scaffolded docs/source-of-truth/ directory. Greenfield or brownfield. Discovers stack / routes / env vars / DB schema from the target repo, proposes a domain list for source-of-truth docs, and produces CLAUDE.md + source-of-truth stubs + coordination scaffolding as a single draft PR. Skills-only, no GitHub Actions enforcement."
+description: "Bootstrap a target repository with the agent-ci coordination system PLUS a project-context-rich CLAUDE.md and a scaffolded docs/source-of-truth/ directory. Greenfield or brownfield. Discovers stack / routes / env vars / DB schema from the target repo, proposes a domain list for source-of-truth docs, and produces CLAUDE.md + source-of-truth stubs + coordination scaffolding + the autonomous agent pipeline (triage → auto-fix → plan GitHub Actions workflows) as a single draft PR."
 ---
 
 # Init Skill
 
-Point at any target repo. Get back: a tailored CLAUDE.md (project-context-rich, not generic), a scaffolded `docs/source-of-truth/` directory with stubs for each major domain, the coordination system (skills + `.coordination/` + `.github/` templates), and a draft PR. Greenfield (empty repo) or brownfield (existing repo) — existing content is preserved.
+Point at any target repo. Get back: a tailored CLAUDE.md (project-context-rich, not generic), a scaffolded `docs/source-of-truth/` directory with stubs for each major domain, the coordination system (skills + `.coordination/` + `.github/` templates), the autonomous agent pipeline (triage → auto-fix → plan workflows), and a draft PR. Greenfield (empty repo) or brownfield (existing repo) — existing content is preserved.
 
 This skill runs from inside the agent-ci kit directory. It reads templates from `templates/` and skills from `.claude/skills/`, customizes them per discovery, and lands everything as a single draft PR in the target repo.
 
@@ -303,8 +303,44 @@ Read each file from `templates/` and write to the target repo:
 | `templates/github/ISSUE_TEMPLATE/feature.yml` | `.github/ISSUE_TEMPLATE/feature.yml` |
 | `templates/github/ISSUE_TEMPLATE/bug.yml` | `.github/ISSUE_TEMPLATE/bug.yml` |
 | `templates/CLAUDE-TEMPLATE.md` | `docs/CLAUDE-TEMPLATE.md` (reference doc — preserved verbatim) |
+| `templates/worktreeinclude` | `.worktreeinclude` (parallel-session worktrees — see below) |
 
-**No workflow files are copied.** The kit is skills-only by design.
+**Customize `.worktreeinclude`:** replace `[EXTRA_ENV_FILES]` with any additional gitignored env/config filenames discovered in Step 2 beyond `.env` / `.env.local` (e.g. `.env.development.local`, `config/secrets.json`); drop the placeholder line if there are none. Brownfield: if `.worktreeinclude` already exists, leave it untouched.
+
+**Ensure `.gitignore` covers Claude-managed worktrees:** append `.claude/worktrees/` to the target's `.gitignore` if not already present (create `.gitignore` if the repo has none). This keeps desktop-app sessions and worktree-isolated subagents from showing up as untracked files.
+
+### Step 8a: Install the autonomous agent pipeline
+
+Copy the three agent workflows into the target's `.github/workflows/`:
+
+| Source (relative to kit) | Destination (relative to target) |
+|---|---|
+| `templates/github/workflows/agent-triage.yml` | `.github/workflows/agent-triage.yml` |
+| `templates/github/workflows/agent-autofix.yml` | `.github/workflows/agent-autofix.yml` |
+| `templates/github/workflows/agent-plan.yml` | `.github/workflows/agent-plan.yml` |
+
+`agent-triage.yml` and `agent-plan.yml` are stack-agnostic — copy them verbatim.
+
+**Customize `agent-autofix.yml` to the discovered stack** so the coding agent can
+build/lint/test:
+
+1. Replace the fenced block between `# >>> AGENT_TOOLCHAIN_SETUP ... >>>` and
+   `# <<< AGENT_TOOLCHAIN_SETUP <<<` with the setup steps for the detected stack
+   (the template ships a Node default). Examples:
+   - Python: `actions/setup-python@v5` + `pip install -e .` (or `poetry install`)
+   - Go: `actions/setup-go@v5`
+   - Ruby: `actions/setup-ruby@v1` + `bundle install`
+   Keep the fence comments so a future re-run of init can re-substitute the block.
+2. In the same file, adjust the build/test tool entries in `allowed_tools`
+   (`Bash(npm:*),Bash(npx:*)`) to the detected stack (e.g.
+   `Bash(python:*),Bash(pytest:*),Bash(pip:*)` or `Bash(go:*)`).
+
+Do not hardcode the test/lint commands into the workflow — the workflow prompt
+instructs the agent to read CLAUDE.md, where `[TEST_COMMAND]` already lives.
+
+**Brownfield handling** — if any `agent-*.yml` already exists in the target's
+`.github/workflows/`, do not overwrite. List the conflicts and ask whether to
+skip, overwrite, or install under a `.new` suffix for manual merge.
 
 ### Step 9: Copy all skills
 
@@ -332,24 +368,30 @@ Write the files generated in Steps 4–7 to the target repo:
    ```bash
    git -C <target> add .coordination/ \
      .github/PULL_REQUEST_TEMPLATE.md .github/ISSUE_TEMPLATE/ .github/CODEOWNERS \
+     .github/workflows/agent-triage.yml .github/workflows/agent-autofix.yml \
+     .github/workflows/agent-plan.yml \
      .claude/skills/ \
      docs/source-of-truth/ docs/CLAUDE-TEMPLATE.md \
-     CLAUDE.md
+     CLAUDE.md .worktreeinclude .gitignore
    ```
 3. Show `git status` and confirm: "Ready to commit. Proceed?"
 4. Commit:
    ```bash
    git -C <target> commit -m "chore: bootstrap agent-ci + project scaffolding
 
-   - CLAUDE.md with coordination protocol + stack/architecture/SOT context
+   - CLAUDE.md with coordination protocol, agent label contract + guardrails,
+     and stack/architecture/SOT context
    - docs/source-of-truth/ with index + per-domain stubs (verification pending)
    - docs/CLAUDE-TEMPLATE.md as the structural reference
    - .coordination/ with manifest schema and module map
-   - .github/ with PR template, issue templates, and CODEOWNERS
+   - .github/ with PR template, issue templates, CODEOWNERS, and the
+     autonomous agent pipeline (triage -> auto-fix -> plan workflows)
    - .claude/skills/ with all six coordination skills
+   - .worktreeinclude + .gitignore entry for parallel-session git worktrees
 
-   Skills-only / advisory model — no GitHub Actions enforcement is
-   installed. See CLAUDE.md for the three-skill flow."
+   Coordination remains advisory (skills). Issue handling is autonomous via
+   the agent workflows — requires ANTHROPIC_API_KEY + the Claude GitHub app.
+   See CLAUDE.md for the label contract and the three-skill flow."
    ```
 5. Push and open draft PR:
    ```bash
@@ -357,7 +399,12 @@ Write the files generated in Steps 4–7 to the target repo:
    gh pr create --repo <owner>/<repo> --title "chore: bootstrap agent-ci + project scaffolding" --draft --body "..."
    ```
 
-PR body should mention: what's included (CLAUDE.md, SOT, coordination, .github), what's NOT included (no workflows — skills-only), and the pre-merge checklist (review CLAUDE.md, fill CODEOWNERS if deferred, configure branch protection, populate SOT stubs as you work).
+PR body should mention: what's included (CLAUDE.md, SOT, coordination skills,
+.github, the agent pipeline), what each piece does, and the pre-merge checklist
+(install the Claude GitHub app + add `ANTHROPIC_API_KEY` secret so the agent
+workflows can run, review CLAUDE.md, fill CODEOWNERS if deferred, configure
+branch protection, populate SOT stubs as you work). Flag clearly that merging
+enables autonomous agents on every new issue.
 
 ### Step 12: Print post-setup checklist
 
@@ -366,26 +413,37 @@ PR body should mention: what's included (CLAUDE.md, SOT, coordination, .github),
 
 Manual steps remaining:
 
-  [ ] 1. Configure branch protection on `main`
+  [ ] 1. Enable the agent pipeline (required for the workflows to run)
+         - Install the Claude GitHub app: run `/install-github-app` from
+           Claude Code in this repo, OR install https://github.com/apps/claude
+           and grant Contents, Issues, and Pull Requests read/write.
+         - Add repo secret ANTHROPIC_API_KEY (Settings → Secrets and variables
+           → Actions). The agent:* labels self-create on the first triage run.
+         - On fork-exposed/public repos, require approval for external
+           contributors and review the prompt-injection notes in CLAUDE.md
+           before merging.
+
+  [ ] 2. Configure branch protection on `main`
          Settings → Branches → Add rule → main
          Required: pull request before merging (≥1 approval),
                    require branches up to date, require linear history
 
-  [ ] 2. Fill in .github/CODEOWNERS with real usernames
+  [ ] 3. Fill in .github/CODEOWNERS with real usernames
          (only if team members were deferred during init)
 
-  [ ] 3. Review and finalize CLAUDE.md
-         Especially: Mission, Critical Rules, Architectural Context, env vars
+  [ ] 4. Review and finalize CLAUDE.md
+         Especially: Mission, Critical Rules, Architectural Context, env vars,
+         and the Autonomous Agents label contract + guardrails
 
-  [ ] 4. Populate docs/source-of-truth/ stubs as you touch each subsystem
+  [ ] 5. Populate docs/source-of-truth/ stubs as you touch each subsystem
          Each stub opens with a "Verification pending" marker — replace
          with "Verified against <source> on <date>" once reconciled
          against code.
 
-  [ ] 5. Adjust .coordination/modules.yaml as repo structure evolves
+  [ ] 6. Adjust .coordination/modules.yaml as repo structure evolves
 
 The coordination skills are usable immediately — no external services
-or secrets required.
+required. The agent pipeline activates once step 1 is done and the PR merges.
 ```
 
 ## Expected output
@@ -395,6 +453,8 @@ or secrets required.
 - `docs/source-of-truth/` with stubs for each major domain + index README
 - `docs/CLAUDE-TEMPLATE.md` reference doc
 - Full coordination scaffolding (skills, schema, modules, CODEOWNERS, PR/issue templates)
+- Worktree plumbing for parallel sessions (`.worktreeinclude` populated from discovered env files, `.claude/worktrees/` gitignored)
+- Autonomous agent pipeline (`.github/workflows/agent-triage.yml`, `agent-autofix.yml`, `agent-plan.yml`), `agent-autofix.yml` toolchain-substituted to the detected stack
 - Printed post-setup checklist
 
 ## Example invocations

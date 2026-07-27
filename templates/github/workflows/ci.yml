@@ -4,9 +4,10 @@
 # adjust the setup step and commands. Init does NOT auto-substitute these
 # yet — review and edit after bootstrap if your stack differs.
 #
-# This workflow is OPT-IN. The agent-ci kit is skills-only by design;
-# this file exists as a starting point for teams that want
-# correctness-gating (not coordination-gating) CI.
+# This workflow is OPT-IN and separate from the agent pipeline (agent-*.yml).
+# It exists as a starting point for teams that want correctness-gating
+# (lint/build/test on PRs) — not coordination-gating — CI. init does not
+# install it automatically.
 
 name: CI
 

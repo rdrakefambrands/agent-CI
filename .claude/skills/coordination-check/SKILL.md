@@ -1,5 +1,5 @@
 ---
-description: "Run a coordination check before starting a coding session. Three passes: [MERGED] commits on origin/main that touch intended files, [ACTIVE] open PRs whose manifests overlap intended files, [DRIFT] commits on origin/main that touch files already changed on this branch. Surfaces information only — never auto-pulls or auto-rebases."
+description: "Run a coordination check before starting a coding session. Four passes: [MERGED] commits on origin/main that touch intended files, [ACTIVE] open PRs whose manifests overlap intended files, [LOCAL] sibling git worktrees on this machine whose branches touch intended files, [DRIFT] commits on origin/main that touch files already changed on this branch. Surfaces information only — never auto-pulls or auto-rebases."
 ---
 
 # Coordination Check Skill
@@ -23,7 +23,7 @@ Run this at the start of every session, every time you change your intended scop
 ## Inputs
 
 - **Intended files or modules** (optional): list of file paths or module names the user plans to work on
-- If not provided, run all three passes in **situational awareness mode** — report everything found across the repo
+- If not provided, run all four passes in **situational awareness mode** — report everything found across the repo
 
 ## Reliability of each pass
 
@@ -33,6 +33,7 @@ Be honest with the user about what this skill can and can't see:
 |------|--------|------------|
 | `[MERGED]` | `git log origin/main` | **Fully reliable** — what's merged is merged |
 | `[ACTIVE]` | manifests on open PRs | **Partial coverage** — only branches that have run `create-pr` have a manifest. In-progress branches without a PR yet are invisible. Verbal coordination fills the gap. |
+| `[LOCAL]` | `git worktree list` + live diffs | **Fully reliable for this machine only** — sees every sibling worktree including uncommitted work, even pre-PR. Parallel sessions on *other* machines are invisible (Pass 2 covers them once they open a PR). |
 | `[DRIFT]` | `git diff` against `origin/main` | **Fully reliable** — directly compares your branch to remote main |
 
 State this distinction in the output so the user knows when to trust the all-clear vs when to ask the team verbally.
@@ -52,7 +53,7 @@ Determine the current branch:
 BRANCH=$(git rev-parse --abbrev-ref HEAD)
 ```
 
-Whether on `main` or a feature branch affects Pass 3 (skip Pass 3 on main).
+Whether on `main` or a feature branch affects Pass 4 (skip Pass 4 on main).
 
 ---
 
@@ -125,7 +126,39 @@ For each finding, record:
 
 ---
 
-### Pass 3 — `[DRIFT]` *(fully reliable — feature branches only)*
+### Pass 3 — `[LOCAL]` *(fully reliable for this machine — sibling worktrees)*
+
+Detect other git worktrees on this machine whose branches touch the intended files. This is the only pass that sees a parallel Claude session *before* it opens a PR — worktrees share one repository, so a sibling's branch and even its uncommitted changes are directly inspectable.
+
+```bash
+git worktree list --porcelain
+```
+
+If the current checkout is the only worktree, note `✓ No sibling worktrees` and move on.
+
+For each worktree **other than the current one**, collect two file sets:
+
+1. **Committed work** — refs are shared across worktrees, so this runs from anywhere:
+   ```bash
+   git diff --name-only "$(git merge-base <branch> origin/main)" <branch>
+   ```
+2. **Uncommitted work** — staged, unstaged, and untracked files in that worktree:
+   ```bash
+   git -C <worktree-path> status --porcelain | awk '{print $NF}'
+   ```
+
+Union the two sets, exclude `.coordination/` files, and intersect with the intended files. (In situational awareness mode, report each worktree's full set.)
+
+For each finding, record:
+- Worktree path and branch
+- Which intended files overlap
+- Whether the overlap includes **uncommitted** changes (flag it — that session is likely mid-edit right now)
+
+If a sibling worktree's branch is `main` or detached, report it but skip the diff (nothing to compare).
+
+---
+
+### Pass 4 — `[DRIFT]` *(fully reliable — feature branches only)*
 
 Skip if currently on `main`.
 
@@ -173,6 +206,12 @@ Coordination check — <files, or "situational awareness">
 
   ⚠ REFACTOR IN PROGRESS — PR #M (<author>) is marked as broad-scope. Coordinate before proceeding.
 
+[LOCAL] (fully reliable on this machine)
+  Worktree <path> (branch <branch>)
+  Overlaps on: <file list> (includes uncommitted changes)
+  → Recommended: another session on this machine is on these files right
+    now — check what it's doing (or wait for its PR) before touching them
+
 [DRIFT] (fully reliable)
   Branch is <N> commits behind origin/main.
   <M> of those commits touch files on your branch: <file list>
@@ -182,10 +221,12 @@ Coordination check — <files, or "situational awareness">
 Summary:
   <N> merged-conflict risk(s) — pull or rebase to incorporate
   <N> active overlap(s) — verbal coordination needed
+  <N> local worktree overlap(s) — a parallel session on this machine is on these files
   Drift: <none | N commits behind, M overlapping>
 
 Reminder: Pass 2 sees only PR manifests. Teammates with in-progress
-branches that haven't run create-pr yet are invisible to this check.
+branches that haven't run create-pr yet are invisible to this check —
+except parallel sessions on THIS machine, which Pass 3 sees directly.
 Ask in chat if you're touching a hot area.
 ```
 
@@ -195,6 +236,7 @@ Coordination check — <files>
 
 ✓ No merged conflicts on your intended files
 ✓ No active PR overlaps (Pass 2 partial — only sees branches with manifests)
+✓ No sibling worktree overlaps (this machine)
 ✓ Branch current with main
 
 Safe to proceed.
@@ -208,7 +250,8 @@ Safe to proceed.
 - **Never modify any files** during this check.
 - If `gh` commands fail due to auth, report it and suggest `gh auth status`.
 - If a manifest is malformed or missing for an open PR, note it explicitly rather than skipping silently.
-- If the user is on `main`, Pass 3 is skipped and the output should say so.
+- If the user is on `main`, Pass 4 is skipped and the output should say so.
+- Pass 3 reads sibling worktrees' state but must **never write into them** — no fetch, checkout, or file changes in another session's directory.
 
 ## Example invocations
 

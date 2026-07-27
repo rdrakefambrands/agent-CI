@@ -1,0 +1,116 @@
+name: Agent Auto-Fix
+
+# Fires when triage applies the "agent:auto-fix" label.
+# Spawns a coding agent that implements the fix on a branch, runs the
+# project's checks, opens a PR, and requests review from the right human.
+#
+# COST KNOBS (read before tuning):
+#   - Workers use the strongest coding model (Opus 4.8). It's the priciest tier
+#     ($5/$25 per MTok input/output); drop to claude-sonnet-4-6 ($3/$15) if cost
+#     matters more than capability on a given repo.
+#   - --max-turns caps iteration depth (and spend) per run.
+#   - timeout-minutes caps a runaway job.
+#   - This job only runs once per issue (when the label is applied), and
+#     concurrency is NOT cancel-in-progress so a half-written PR is never
+#     killed mid-flight.
+
+on:
+  issues:
+    types: [labeled]
+
+concurrency:
+  group: autofix-${{ github.event.issue.number }}
+  cancel-in-progress: false   # never cancel a half-written PR
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+  id-token: write
+
+jobs:
+  auto-fix:
+    if: github.event.label.name == 'agent:auto-fix'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # full history so the agent can branch + diff
+
+      # --- Resolve the reviewer: assignee, else issue author. ---
+      - name: Resolve reviewer
+        id: reviewer
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          assignee="${{ github.event.issue.assignee.login }}"
+          author="${{ github.event.issue.user.login }}"
+          reviewer="${assignee:-$author}"
+          echo "login=$reviewer" >> "$GITHUB_OUTPUT"
+          echo "Reviewer resolved to: $reviewer"
+
+      # >>> AGENT_TOOLCHAIN_SETUP — init replaces this block per detected stack >>>
+      # Default: Node. Replace the steps between these fences with your stack's
+      # setup so the agent can build/lint/test (e.g. setup-python + pip install,
+      # setup-go, setup-ruby + bundle). Keep the fence comments so future
+      # re-runs of init can find and re-substitute this block.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - name: Install deps
+        run: npm ci
+      # <<< AGENT_TOOLCHAIN_SETUP <<<
+
+      - name: Implement fix and open PR
+        uses: anthropics/claude-code-action@v1
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          claude_args: "--model claude-opus-4-8 --max-turns 30"
+          prompt: |
+            You are an autonomous coding agent working on ${{ github.repository }}.
+            Resolve GitHub issue #${{ github.event.issue.number }}.
+
+            Title: ${{ github.event.issue.title }}
+            Body:
+            ${{ github.event.issue.body }}
+
+            Reviewer to tag: @${{ steps.reviewer.outputs.login }}
+
+            ## Workflow (follow in order)
+            1. Read CLAUDE.md and follow all coding standards, the "After every
+               code change" checklist, and the agent guardrails it defines.
+            2. Create a branch named: claude/issue-${{ github.event.issue.number }}
+            3. Implement the smallest correct change that resolves the issue.
+            4. Run the project's checks (lint, typecheck, tests). Fix what you broke.
+               If a pre-existing failure is unrelated, note it; do not fix the world.
+            5. Commit with a clear message referencing the issue, e.g.
+               "fix: <summary> (#${{ github.event.issue.number }})"
+            6. Open a PR with:
+               - A title referencing the issue.
+               - A body that (a) restates the problem in one line,
+                 (b) summarizes the change, (c) lists exactly which checks you ran
+                 and their result, (d) flags anything you were unsure about.
+               - "Closes #${{ github.event.issue.number }}".
+               - A request for review from @${{ steps.reviewer.outputs.login }}.
+
+            ## Hard rules
+            - If, while working, you discover the issue actually requires a human
+              decision (ambiguous spec, design tradeoff, risky migration), STOP.
+              Do not open a half-baked PR. Instead: comment on the issue explaining
+              what blocked you and what you need decided, remove the "agent:auto-fix"
+              label and add "agent:needs-input", then end.
+            - Never modify CI secrets, access controls, or workflow permissions.
+            - Never force-push to or delete existing branches other than your own.
+            - Keep the diff minimal and reviewable.
+          allowed_tools: "Bash(git:*),Bash(gh pr create:*),Bash(gh pr edit:*),Bash(gh issue comment:*),Bash(gh issue edit:*),Bash(npm:*),Bash(npx:*),View,GlobTool,GrepTool,Edit,Write"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # Mark as in-review so re-labels don't re-trigger triage.
+      - name: Mark in-review
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh issue edit ${{ github.event.issue.number }} --add-label "agent:in-review" || true

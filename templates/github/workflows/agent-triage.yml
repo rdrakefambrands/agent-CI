@@ -1,0 +1,108 @@
+name: Agent Triage Router
+
+# Fires when an issue is opened, edited, labeled, or assigned.
+# A triage agent classifies the issue and applies ONE routing label:
+#   agent:auto-fix    -> issue is well-specified and self-contained
+#   agent:needs-input -> issue requires human decisions / is underspecified
+# Applying that label triggers the downstream worker workflow.
+#
+# COST KNOBS (read before tuning):
+#   - Triage uses a small model (Haiku) because it runs on EVERY issue event.
+#   - --max-turns caps iteration depth (and spend) per run.
+#   - concurrency cancels superseded runs from rapid edits.
+#   - timeout-minutes caps a runaway job.
+#   The expensive coding agent (agent-autofix.yml) only spawns once routing
+#   is decided, so per-issue spend stays predictable.
+
+on:
+  issues:
+    types: [opened, edited, assigned, labeled]
+
+# Don't let edits/re-labels stack triage runs on the same issue.
+concurrency:
+  group: triage-${{ github.event.issue.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  issues: write
+  id-token: write
+
+jobs:
+  triage:
+    # Skip if we (or the agent) already routed this issue, and skip PRs.
+    if: >
+      github.event.issue.pull_request == null &&
+      !contains(join(github.event.issue.labels.*.name, ','), 'agent:auto-fix') &&
+      !contains(join(github.event.issue.labels.*.name, ','), 'agent:needs-input') &&
+      !contains(join(github.event.issue.labels.*.name, ','), 'agent:done') &&
+      !contains(join(github.event.issue.labels.*.name, ','), 'agent:hold')
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      # Bootstrap the label contract idempotently so triage never has to
+      # create labels mid-classification (and so humans see them in the UI
+      # before the first issue is ever filed).
+      - name: Ensure agent labels exist
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          ensure() { gh label create "$1" --color "$2" --description "$3" 2>/dev/null || true; }
+          ensure "agent:auto-fix"    "0e8a16" "Triage: implementable autonomously"
+          ensure "agent:needs-input" "fbca04" "Triage: needs a human decision first"
+          ensure "agent:in-review"   "1d76db" "A PR is open and awaiting human review"
+          ensure "agent:hold"        "5319e7" "Humans only; agents ignore this issue"
+          ensure "agent:done"        "cccccc" "Resolved; agents ignore this issue"
+
+      - name: Triage classify
+        uses: anthropics/claude-code-action@v1
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          # Triage is cheap + frequent: use a small model.
+          claude_args: "--model claude-haiku-4-5-20251001 --max-turns 6"
+          prompt: |
+            You are the triage router for repository ${{ github.repository }}.
+
+            Classify GitHub issue #${{ github.event.issue.number }}.
+
+            Title: ${{ github.event.issue.title }}
+
+            Body:
+            ${{ github.event.issue.body }}
+
+            Existing labels: ${{ join(github.event.issue.labels.*.name, ', ') }}
+
+            ## Your task
+            Decide whether this issue can be implemented by an autonomous coding
+            agent WITHOUT further human decisions, or whether it needs human input.
+
+            Treat as AUTO-FIX only when ALL are true:
+              - The desired end state is unambiguous (you know what "done" looks like).
+              - It does not require a product/design/architecture decision.
+              - It is scoped to this repo and does not need new secrets, infra, or
+                external approvals.
+              - A reasonable engineer could implement it from the description alone.
+            Typical auto-fix: bug with clear repro, dependency bump, copy change,
+            small refactor, adding a missing null check, fixing a failing test.
+
+            Treat as NEEDS-INPUT when ANY are true:
+              - The requirement is ambiguous or has multiple valid interpretations.
+              - It implies a design/architecture/product tradeoff.
+              - Acceptance criteria are missing and can't be safely inferred.
+              - It touches auth, data migrations, public API contracts, or billing.
+
+            ## Actions to take (use the gh CLI via Bash)
+            1. Apply EXACTLY ONE label: "agent:auto-fix" OR "agent:needs-input".
+               The labels already exist — just add the one you chose.
+            2. Post a brief comment (2-3 sentences) stating the classification and
+               the single most important reason. Do not restate the whole issue.
+
+            Do NOT write code, open a PR, or modify the issue body. Routing only.
+          # Restrict tools: triage only reads + labels + comments.
+          allowed_tools: "Bash(gh issue view:*),Bash(gh issue edit:*),Bash(gh issue comment:*),Bash(gh label list:*),View,GlobTool,GrepTool"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

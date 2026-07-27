@@ -90,6 +90,20 @@ properties:
     format: date-time
     description: ISO 8601 UTC timestamp of the last manifest update.
 
+  intended_scope:
+    type: array
+    items:
+      type: string
+    default: []
+    description: |
+      Optional, hand-maintained. Path globs or directory prefixes this
+      branch intends to own (e.g. "src/billing/**"). Useful when several
+      sessions run in parallel worktrees on one machine: declare your lane
+      early (run `manifest-update` and fill this in) and other sessions'
+      coordination-check surfaces it before your first commit exists.
+      Unlike files_touched (computed from the diff), this is declared up
+      front and never auto-updated.
+
   coordination_priority:
     type: string
     enum: [normal, refactor]
