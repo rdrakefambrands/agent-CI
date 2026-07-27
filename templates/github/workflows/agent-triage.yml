@@ -23,10 +23,10 @@ concurrency:
   group: triage-${{ github.event.issue.number }}
   cancel-in-progress: true
 
+# No id-token: no OIDC consumer exists in this pipeline.
 permissions:
   contents: read
   issues: write
-  id-token: write
 
 jobs:
   triage:
@@ -43,9 +43,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7
         with:
           fetch-depth: 1
+          persist-credentials: false
 
       # Bootstrap the label contract idempotently so triage never has to
       # create labels mid-classification (and so humans see them in the UI
@@ -62,7 +63,9 @@ jobs:
           ensure "agent:done"        "cccccc" "Resolved; agents ignore this issue"
 
       - name: Triage classify
-        uses: anthropics/claude-code-action@v1
+        # Pinned ≥ v1.0.94: the June 2026 disclosure (issue-body prompt injection
+        # → repo hijack) is fixed there. Never run this pipeline on a floating tag.
+        uses: anthropics/claude-code-action@be7b93b1907a4abad570368f3c74b6fe3807510b   # v1.0.183
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           # Triage is cheap + frequent: use a small model.
@@ -105,7 +108,12 @@ jobs:
                the single most important reason. Do not restate the whole issue.
 
             Do NOT write code, open a PR, or modify the issue body. Routing only.
+            Classify from the title/body text given above (fetched at trigger
+            time) — do not re-fetch the issue body mid-run; post-trigger edits
+            get their own triage event.
           # Restrict tools: triage only reads + labels + comments.
           allowed_tools: "Bash(gh issue view:*),Bash(gh issue edit:*),Bash(gh issue comment:*),Bash(gh label list:*),View,GlobTool,GrepTool"
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        # Deliberately NO GH_TOKEN env here: gh then uses the Claude GitHub App
+        # token the action provisions. Labels applied with GITHUB_TOKEN would
+        # NOT fire the `labeled` triggers, so triage could never hand off to
+        # autofix/plan. (App-token events do trigger workflows.)

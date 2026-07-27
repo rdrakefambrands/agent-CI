@@ -22,11 +22,14 @@ concurrency:
   group: autofix-${{ github.event.issue.number }}
   cancel-in-progress: false   # never cancel a half-written PR
 
+# No id-token: no OIDC consumer exists in this pipeline.
+# Standing invariant (roles-design): Lane B agents NEVER self-merge. `gh pr merge`
+# must never appear in allowed_tools below, and no agent identity is ever a
+# ruleset bypass actor — agent PRs face the same approval rules as human PRs.
 permissions:
   contents: write
   issues: write
   pull-requests: write
-  id-token: write
 
 jobs:
   auto-fix:
@@ -34,7 +37,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7
         with:
           fetch-depth: 0   # full history so the agent can branch + diff
 
@@ -43,10 +46,12 @@ jobs:
         id: reviewer
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Event payload values enter the shell via env, never inline ${{ }}
+          # in the run body (shell-injection anti-pattern).
+          ASSIGNEE: ${{ github.event.issue.assignee.login }}
+          AUTHOR: ${{ github.event.issue.user.login }}
         run: |
-          assignee="${{ github.event.issue.assignee.login }}"
-          author="${{ github.event.issue.user.login }}"
-          reviewer="${assignee:-$author}"
+          reviewer="${ASSIGNEE:-$AUTHOR}"
           echo "login=$reviewer" >> "$GITHUB_OUTPUT"
           echo "Reviewer resolved to: $reviewer"
 
@@ -55,7 +60,7 @@ jobs:
       # setup so the agent can build/lint/test (e.g. setup-python + pip install,
       # setup-go, setup-ruby + bundle). Keep the fence comments so future
       # re-runs of init can find and re-substitute this block.
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020   # v4
         with:
           node-version: 20
           cache: npm
@@ -64,7 +69,9 @@ jobs:
       # <<< AGENT_TOOLCHAIN_SETUP <<<
 
       - name: Implement fix and open PR
-        uses: anthropics/claude-code-action@v1
+        # Pinned ≥ v1.0.94: the June 2026 disclosure (issue-body prompt injection
+        # → repo hijack) is fixed there. Never run this pipeline on a floating tag.
+        uses: anthropics/claude-code-action@be7b93b1907a4abad570368f3c74b6fe3807510b   # v1.0.183
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           claude_args: "--model claude-opus-4-8 --max-turns 30"
@@ -104,9 +111,15 @@ jobs:
             - Never modify CI secrets, access controls, or workflow permissions.
             - Never force-push to or delete existing branches other than your own.
             - Keep the diff minimal and reviewable.
-          allowed_tools: "Bash(git:*),Bash(gh pr create:*),Bash(gh pr edit:*),Bash(gh issue comment:*),Bash(gh issue edit:*),Bash(npm:*),Bash(npx:*),View,GlobTool,GrepTool,Edit,Write"
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # git is allowlisted by VERB, not Bash(git:*) — "never force-push,
+          # never delete branches" is mechanical, not prompted. No `gh pr merge`
+          # here, ever (no-self-merge invariant).
+          allowed_tools: "Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git add:*),Bash(git commit:*),Bash(git checkout -b:*),Bash(git push origin:*),Bash(git rev-parse:*),Bash(gh pr create:*),Bash(gh pr edit:*),Bash(gh issue comment:*),Bash(gh issue edit:*),Bash(npm:*),Bash(npx:*),View,GlobTool,GrepTool,Edit,Write"
+          disallowed_tools: "Bash(git push --force:*),Bash(git push -f:*),Bash(gh pr merge:*)"
+        # Deliberately NO GH_TOKEN env here: gh then uses the Claude GitHub App
+        # token the action provisions, whose PRs DO trigger pull_request
+        # workflows. With GITHUB_TOKEN the agent's PRs would silently skip the
+        # repo's CI gate.
 
       # Mark as in-review so re-labels don't re-trigger triage.
       - name: Mark in-review

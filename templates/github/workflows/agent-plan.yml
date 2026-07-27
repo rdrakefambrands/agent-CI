@@ -21,10 +21,10 @@ concurrency:
   group: plan-${{ github.event.issue.number }}
   cancel-in-progress: true
 
+# No id-token: no OIDC consumer exists in this pipeline.
 permissions:
   contents: read
   issues: write
-  id-token: write
 
 jobs:
   plan:
@@ -32,22 +32,27 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7
         with:
           fetch-depth: 1
+          persist-credentials: false
 
       - name: Resolve owner
         id: owner
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Event payload values enter the shell via env, never inline ${{ }}
+          # in the run body (shell-injection anti-pattern).
+          ASSIGNEE: ${{ github.event.issue.assignee.login }}
+          AUTHOR: ${{ github.event.issue.user.login }}
         run: |
-          assignee="${{ github.event.issue.assignee.login }}"
-          author="${{ github.event.issue.user.login }}"
-          owner="${assignee:-$author}"
+          owner="${ASSIGNEE:-$AUTHOR}"
           echo "login=$owner" >> "$GITHUB_OUTPUT"
 
       - name: Draft plan and open questions
-        uses: anthropics/claude-code-action@v1
+        # Pinned ≥ v1.0.94: the June 2026 disclosure (issue-body prompt injection
+        # → repo hijack) is fixed there. Never run this pipeline on a floating tag.
+        uses: anthropics/claude-code-action@be7b93b1907a4abad570368f3c74b6fe3807510b   # v1.0.183
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           claude_args: "--model claude-opus-4-8 --max-turns 12"
@@ -64,9 +69,13 @@ jobs:
 
             ## Your task
             Explore the repo enough to ground your plan in the real codebase, then
-            APPEND (do not overwrite) a section to the issue body using
-            `gh issue edit --body`. Preserve all existing body text above your
-            section. The appended section must be:
+            APPEND a section to the issue body. `gh issue edit --body` is a
+            WHOLESALE REPLACE, so use this exact mechanism — never echo the body
+            back from memory:
+            1. `gh issue view <n> --json body --jq .body > /tmp/issue-body.md`
+            2. Append your section to that file (>>).
+            3. `gh issue edit <n> --body-file /tmp/issue-body.md`
+            The appended section must be:
 
             ---
             ## 🤖 Agent plan & open questions

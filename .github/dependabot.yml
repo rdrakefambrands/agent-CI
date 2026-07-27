@@ -1,0 +1,6 @@
+# Keep the SHA-pinned actions in this kit fresh.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
