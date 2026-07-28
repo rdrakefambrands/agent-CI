@@ -1,0 +1,10 @@
+# .worktreeinclude — gitignored files to copy into each new git worktree.
+# Uses .gitignore syntax. Only files that BOTH match a pattern AND are
+# gitignored get copied, so tracked files are never duplicated.
+#
+# Processed automatically by Claude Code for worktrees it creates
+# (claude --worktree, desktop parallel sessions, subagent isolation).
+# The start-work skill applies it manually for `git worktree add` worktrees.
+.env
+.env.local
+[EXTRA_ENV_FILES]

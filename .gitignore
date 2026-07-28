@@ -4,3 +4,7 @@ __pycache__/
 .env
 .env.local
 node_modules/
+
+# Claude Code local session config — per-user, contains machine paths + allowlists
+.claude/settings.local.json
+.claude/worktrees/

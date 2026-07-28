@@ -1,0 +1,105 @@
+name: Agent Plan / Clarify
+
+# Fires when triage applies the "agent:needs-input" label.
+# Spawns a planning agent that drafts an open-ended plan and appends a
+# structured set of open questions / decisions to the issue, tagging the
+# human so they can respond. No code is written.
+#
+# COST KNOBS (read before tuning):
+#   - Uses the strongest model (Opus 4.8) — the plan it writes drives all the
+#     downstream auto-fix work, so it's worth grounding well. Drop to
+#     claude-sonnet-4-6 if cost matters more than plan quality.
+#   - --max-turns caps iteration depth (and spend) per run.
+#   - timeout-minutes caps a runaway job.
+#   - concurrency cancels superseded runs from rapid re-labels.
+
+on:
+  issues:
+    types: [labeled]
+
+concurrency:
+  group: plan-${{ github.event.issue.number }}
+  cancel-in-progress: true
+
+# No id-token: no OIDC consumer exists in this pipeline.
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  plan:
+    if: github.event.label.name == 'agent:needs-input'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Resolve owner
+        id: owner
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Event payload values enter the shell via env, never inline ${{ }}
+          # in the run body (shell-injection anti-pattern).
+          ASSIGNEE: ${{ github.event.issue.assignee.login }}
+          AUTHOR: ${{ github.event.issue.user.login }}
+        run: |
+          owner="${ASSIGNEE:-$AUTHOR}"
+          echo "login=$owner" >> "$GITHUB_OUTPUT"
+
+      - name: Draft plan and open questions
+        # Pinned ≥ v1.0.94: the June 2026 disclosure (issue-body prompt injection
+        # → repo hijack) is fixed there. Never run this pipeline on a floating tag.
+        uses: anthropics/claude-code-action@be7b93b1907a4abad570368f3c74b6fe3807510b   # v1.0.183
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          claude_args: "--model claude-opus-4-8 --max-turns 12"
+          prompt: |
+            You are a planning agent for ${{ github.repository }}.
+            Issue #${{ github.event.issue.number }} needs human input before any
+            code is written.
+
+            Title: ${{ github.event.issue.title }}
+            Body:
+            ${{ github.event.issue.body }}
+
+            Owner to tag: @${{ steps.owner.outputs.login }}
+
+            ## Your task
+            Explore the repo enough to ground your plan in the real codebase, then
+            APPEND a section to the issue body. `gh issue edit --body` is a
+            WHOLESALE REPLACE, so use this exact mechanism — never echo the body
+            back from memory:
+            1. `gh issue view <n> --json body --jq .body > /tmp/issue-body.md`
+            2. Append your section to that file (>>).
+            3. `gh issue edit <n> --body-file /tmp/issue-body.md`
+            The appended section must be:
+
+            ---
+            ## 🤖 Agent plan & open questions
+            **Proposed approach (draft):** 2-5 sentences sketching how this could
+            be implemented, referencing concrete files/modules you found.
+
+            **Open questions / decisions needed (@${{ steps.owner.outputs.login }}):**
+            - [ ] One concrete question per line. Each must be answerable with a
+                  decision, not a yes/no shrug. Offer options where you can
+                  (e.g. "A: Graph API  |  B: VNet SMTP — which?").
+            - [ ] ...
+
+            **What I'll do once these are answered:** one line.
+            ---
+
+            Then post a short comment tagging @${{ steps.owner.outputs.login }}
+            telling them the issue now has a draft plan and open questions to
+            resolve, and that re-labeling it "agent:auto-fix" (or removing
+            "agent:needs-input" after answering) will hand it back to the agents.
+
+            ## Hard rules
+            - Do NOT write code, create branches, or open PRs.
+            - Do NOT remove existing labels.
+            - Ask only questions that genuinely require a human; don't pad.
+          allowed_tools: "Bash(gh issue view:*),Bash(gh issue edit:*),Bash(gh issue comment:*),View,GlobTool,GrepTool"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

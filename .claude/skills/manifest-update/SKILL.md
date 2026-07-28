@@ -6,7 +6,7 @@ description: "Create or update the current branch's coordination manifest (.coor
 
 Keeps the branch manifest accurate and creates one if it doesn't yet exist. Never halts on a missing manifest.
 
-Called automatically as Step 1 of `create-pr`, so most users don't invoke it directly. The exception is mid-session: if you want teammates' `coordination-check` Pass 2 to see your in-progress files before you open a PR, run this after your first commit.
+Called automatically as Step 2 of `create-pr`, so most users don't invoke it directly. Two exceptions: mid-session, if you want teammates' `coordination-check` Pass 2 to see your in-progress files before you open a PR, run this after your first commit; and at the start of a parallel-worktree session, run it and hand-fill `intended_scope` so sibling sessions' coordination-check sees your lane before any commits exist.
 
 ## Trigger conditions
 
@@ -120,8 +120,8 @@ If `create-pr` called this skill, return — the parent flow handles the next st
 
 - Does not push to origin (caller's responsibility)
 - Does not open or modify a PR
-- Does not change `status`, `mode`, `author`, `issue`, `description`, `coordination_priority`, `blocked_by`, or `notes` once they're set — those are hand-maintained
-- Does not validate against `.coordination/schema.yaml` (that's the `manifest-enforcement` workflow's job)
+- Does not change `status`, `mode`, `author`, `issue`, `description`, `intended_scope`, `coordination_priority`, `blocked_by`, or `notes` once they're set — those are hand-maintained
+- Does not validate against `.coordination/schema.yaml` — nothing does; the kit deliberately ships no coordination-enforcement workflows. The schema documents the contract.
 
 ## Example invocations
 

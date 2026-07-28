@@ -1,0 +1,71 @@
+# Basic PR-gating CI — lint + build + test on every PR to main.
+#
+# This is a Node.js-default template. For Python, Go, or other stacks,
+# adjust the setup step and commands. Init does NOT auto-substitute these
+# yet — review and edit after bootstrap if your stack differs.
+#
+# This workflow is OPT-IN and separate from the agent pipeline (agent-*.yml).
+# It exists as a starting point for teams that want correctness-gating
+# (lint/build/test on PRs) — not coordination-gating — CI. init does not
+# install it automatically.
+
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+# Cancel in-progress runs of the same workflow on the same ref
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020   # v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+        # If your project doesn't have a lint script, comment this step out
+        # or replace with the equivalent (e.g., `npx eslint .`).
+
+      - name: Typecheck / build
+        run: npm run build
+        # Most TS projects use `build` to catch type errors. If you have a
+        # separate `typecheck` script (e.g., `tsc --noEmit`), call it here
+        # instead — it's faster than a full build.
+
+      - name: Test
+        run: npm test
+        # Adjust per stack:
+        #   - Playwright E2E: `npx playwright test` (requires dev server, see below)
+        #   - Vitest: `npm test -- --run`
+        #   - Jest: `npm test -- --ci`
+        #
+        # If tests require a running dev server, add a step before this one:
+        #   - run: npm run dev &
+        #   - run: npx wait-on http://localhost:3000
+
+# Notes:
+# - This workflow runs on every PR plus every push to main. Push-to-main
+#   runs catch anything that bypasses PR review (e.g., direct admin push).
+# - The 15-minute timeout is intentionally tight. If your test suite is
+#   longer, raise it — but consider splitting the workflow into separate
+#   jobs (lint / build / test in parallel) for better signal.
+# - Coverage, security scans, dependency audits are not included by default.
+#   Add them as separate workflows or as additional jobs in this file.

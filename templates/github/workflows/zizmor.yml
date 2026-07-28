@@ -1,0 +1,18 @@
+# Workflow static analysis — ships with every outfitted repo so workflow
+# changes get security linting for free. Runs only when workflows change.
+# Burn down existing findings before making this a required check.
+name: zizmor
+on:
+  pull_request:
+    paths: ['.github/workflows/**']
+permissions:
+  contents: read
+jobs:
+  zizmor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7
+        with:
+          persist-credentials: false
+      - run: pipx run zizmor --min-severity medium .github/workflows/

@@ -35,24 +35,27 @@ If the issue is already assigned:
 
 If unassigned, continue.
 
-### Step 3: Check required labels
+### Step 3: Check routing label
 
-Verify the issue has:
-- An autonomy label: `agent:solo`, `agent:pair`, or `agent:none`
-- A domain label: `area:*`
+Verify the issue carries one pipeline routing label — the same vocabulary the
+agent workflows use: `agent:auto-fix`, `agent:needs-input`, or `agent:hold`.
+(`area:*` labels are optional routing tags — note them if present, never
+require them.)
 
-If either is missing:
+If none is present:
 ```
-Issue #N is missing required labels:
-  - autonomy label (agent:solo / agent:pair / agent:none): MISSING
-  - domain label (area:*): present ✓
+Issue #N has no agent-pipeline routing label
+(agent:auto-fix / agent:needs-input / agent:hold).
 
-Apply labels before claiming, or claim anyway? (apply / claim-anyway)
+You're claiming it for a human-driven session — adding `agent:hold` marks it
+off-limits to the autonomous pipeline while you work.
+
+Add agent:hold, or claim without labeling? (hold / claim-anyway)
 ```
 
-If the user wants to apply labels:
+If the user wants the label:
 ```bash
-gh issue edit <issue-number> --add-label "agent:pair"
+gh issue edit <issue-number> --add-label "agent:hold"
 ```
 
 ### Step 4: Review acceptance criteria

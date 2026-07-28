@@ -1,5 +1,5 @@
 ---
-description: "Finalize a branch and open (or mark ready) a pull request. Auto-commits any dangling changes, runs manifest-update (creating the manifest if missing), verifies the branch is rebased on main, gathers the PR description in one prompt, and opens or transitions the PR."
+description: "Finalize a branch and open (or mark ready) a pull request. Auto-commits any dangling changes, runs manifest-update (creating the manifest if missing), runs the project's checks (advisory), verifies the branch is rebased on main, gathers the PR description in one prompt, and opens or transitions the PR. Reminds about worktree cleanup when run from a parallel worktree."
 ---
 
 # Create PR Skill
@@ -59,7 +59,22 @@ Invoke the `manifest-update` skill. It will:
 
 This means **you can call `create-pr` on a branch with no manifest** and it will Just Work.
 
-### Step 3: Verify rebase on main
+### Step 3: Run project checks (advisory)
+
+Read the test command from the repo's CLAUDE.md (the `ALWAYS run ... before claiming a change is done` rule). Run it, plus lint/typecheck if the project defines them.
+
+If the checks pass, note it — it becomes the default "Test evidence" answer in Step 6. If they fail:
+
+```
+Checks failed:
+  <one-line summary per failure>
+
+Fix before opening the PR, or open anyway? (fix / open anyway)
+```
+
+Never silently open a PR over failing checks, and never hard-gate — the user decides (pre-existing unrelated failures are a legitimate reason to proceed; flag them in the PR body). If no test command is discoverable from CLAUDE.md or the project config, say so and move on.
+
+### Step 4: Verify rebase on main
 
 ```bash
 git fetch origin main
@@ -82,7 +97,7 @@ If conflicts occur, **stop and report**. Do not auto-resolve. Tell the user to r
 
 If the user says no, proceed but warn that the PR may need to be rebased before merge.
 
-### Step 4: Push the branch
+### Step 5: Push the branch
 
 ```bash
 git push -u origin HEAD
@@ -95,7 +110,7 @@ Push was rejected. Force-push? (yes / no)
 
 Only force-push with explicit consent. Never auto-force.
 
-### Step 5: Gather PR description
+### Step 6: Gather PR description
 
 Ask the user in one prompt:
 
@@ -110,7 +125,7 @@ Ready to open the PR. Answer all four in one message:
 
 Wait for the user's response.
 
-### Step 6: Build the PR body
+### Step 7: Build the PR body
 
 Check whether `.github/PULL_REQUEST_TEMPLATE.md` exists. If yes, use it as the structure and fill in the user's answers. If no, use this inline template:
 
@@ -141,7 +156,7 @@ Check whether `.github/PULL_REQUEST_TEMPLATE.md` exists. If yes, use it as the s
 
 Show the full body to the user and ask: `PR description looks right? (yes / edit)`
 
-### Step 7: Open or update the PR
+### Step 8: Open or update the PR
 
 Check for an existing PR on this branch:
 ```bash
@@ -172,16 +187,33 @@ For the title:
 - Otherwise use the first commit subject or a humanized version of the branch slug
 - Strip Conventional Commit prefix if present (the PR title should be human-readable)
 
-### Step 8: Confirm
+### Step 9: Confirm (+ worktree cleanup reminder)
 
 ```
 ✓ Manifest updated
+✓ Checks: <passed | failed, opened anyway — flagged in PR body | none found>
 ✓ Branch current with main
 ✓ Branch pushed
 ✓ PR open: <pr-url>
 
 Reviewers auto-requested via CODEOWNERS.
 ```
+
+**If this session is running inside a linked worktree** — detect with:
+```bash
+[ "$(git rev-parse --git-dir)" != "$(git rev-parse --git-common-dir)" ]
+```
+append:
+```
+This session is in the worktree <path>. The PR is up, so once you're done
+here the worktree can go — from the main checkout:
+
+  git worktree remove <path>
+
+Keep it if you expect review follow-ups on this branch.
+```
+
+Do not remove it yourself — git refuses to remove the worktree you're standing in, and the user may still want the session.
 
 ## Example invocations
 
