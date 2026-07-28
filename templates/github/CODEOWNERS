@@ -1,6 +1,6 @@
 # CODEOWNERS — auto-requests reviewers based on what's changing.
 # This is routing, not restriction. Anyone can edit anywhere.
-# See 04-github-actions.md for configuration guidance.
+# Branch protection on `main` enforces the required-approval count.
 #
 # TODO: Replace placeholders with actual GitHub usernames.
 

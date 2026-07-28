@@ -1,19 +1,30 @@
 # Agent-CI Kit
 
-A packaged implementation of an AI-first CI/CD methodology. Clone this repo, open Claude Code inside it, and run the `init` skill to bootstrap any target repository with the full coordination system.
+A small bootstrapper + a canonical home for six coordination skills, shared across the repos that use them. **Skills-only, advisory, no GitHub Actions enforcement.**
+
+## What this kit gives you
+
+Run `init` against any target repo and you get:
+
+- **6 coordination skills** in `.claude/skills/` — `coordination-check`, `start-work`, `create-pr`, `manifest-update`, `claim-issue`, plus a copy of `init` itself
+- **`.coordination/schema.yaml`** + **`.coordination/modules.yaml`** — manifest schema and a path-to-module map customized to the repo's directory layout
+- **`CLAUDE.md`** — repo-root team contract, with the coordination protocol prepended (or written from scratch if there's no existing file)
+- **`.github/`** — PR template, issue templates, and a `CODEOWNERS` skeleton ready for real usernames
+
+That's it. No GitHub Actions, no enforcement workflows, no Claude API integration.
 
 ## Quick start
 
 **Prerequisites:**
 - [Claude Code](https://claude.ai/code) installed and authenticated
 - [`gh` CLI](https://cli.github.com/) installed and authenticated (`gh auth status`)
-- `git` configured with your GitHub username
+- `git` configured
 
-**To bootstrap a repo:**
+**Bootstrap a repo:**
 
 ```bash
 git clone <this-repo-url>
-cd agent-ci
+cd agent-CI
 claude  # open Claude Code in this directory
 ```
 
@@ -22,89 +33,75 @@ Then in Claude Code:
 init /path/to/your/target-repo
 ```
 
-The `init` skill will discover the repo's structure, ask four questions, generate all configuration files customized to that repo, and open a draft PR. Nothing is committed until you confirm.
+The `init` skill discovers the repo's structure, asks a couple of questions, generates customized files, and opens a draft PR in the target repo. Nothing is committed until you confirm.
 
-**Skills available in this kit** (run from inside this directory):
-
-| Skill | When to use |
-|---|---|
-| `init /path/to/repo` | First-time setup of any target repo |
-| `coordination-check` | Check for collisions before starting work (also installed into target repos) |
-| `start-work` | Create branch + manifest + draft PR (also installed into target repos) |
-| `manifest-update` | Refresh manifest before pushing (also installed into target repos) |
-| `create-pr` | Finalize and open a PR for review (also installed into target repos) |
-| `claim-issue` | Claim a GitHub issue and validate its criteria (also installed into target repos) |
-
-After `init` runs, all skills are installed into the target repo's `.claude/skills/`. Team members working in that repo don't need this kit — the skills travel with the repo.
+After `init` runs, the target repo has everything it needs. Team members working in that repo don't need this kit — the skills travel with the repo.
 
 ---
 
-# Agentic CI/CD Implementation Plan
+## The coordination model
 
-This is the implementation plan for an AI-first CI/CD methodology for a three-person team working on a single application. The goal is a system where humans and Claude-based agents can work in parallel on the same codebase without stepping on each other, with every change flowing through a consistent, reviewable, and coordinated pipeline.
+### Three-skill flow
 
-## What this system is
+```
+coordination-check → start-work → [write code] → create-pr
+```
 
-At its heart, the system is a coordination protocol expressed through four reinforcing layers. Every unit of work becomes a GitHub issue, every change lands through a short-lived feature branch with a pull request, every branch carries a structured manifest declaring what it touches, and every developer (human or agent) runs a coordination check before starting work to detect collisions with in-flight or recently-merged work. Human review gates the merge into main.
+That's the whole required path. `manifest-update` and `claim-issue` exist but are optional.
 
-The novel piece of this design is the **coordination system** — a manifest file that each branch carries declaring the files and modules it touches, combined with a pre-session skill that checks three sources of potential conflict before any code is written. This is documented in detail in [`02-coordination-system.md`](./02-coordination-system.md).
+- **`coordination-check`** — three passes before you write code: `[MERGED]` (commits on origin/main touching your intended files), `[ACTIVE]` (open PRs whose manifests overlap), `[DRIFT]` (your branch behind main with file overlap). Surfaces info; never auto-pulls.
+- **`start-work`** — one question: new branch or existing? Creates or switches; doesn't write a manifest, doesn't open a PR. Both deferred to `create-pr`.
+- **`create-pr`** — auto-commits dangling work, runs `manifest-update` (creating the manifest if missing), checks rebase, gathers description in one prompt, opens or marks the PR ready.
 
-## The four layers
+### Branch naming
 
-**Instruction layer.** A hierarchy of `CLAUDE.md` files that tell Claude how your team works. Repo-root `CLAUDE.md` for shared conventions, directory-scoped `CLAUDE.md` for area-specific rules, and personal `~/.claude/CLAUDE.md` for individual preferences. Covered in [`03-claude-md-and-skills.md`](./03-claude-md-and-skills.md).
+Three prefixes:
+- `pair/<github-username>/<slug>` — driving a Claude Code session (most common)
+- `human/<github-username>/<slug>` — writing code directly, no Claude in the diff
+- `claude/<slug>` — reserved for a future GitHub-Action-created branch (not currently wired)
 
-**Skills layer.** Reusable workflows stored in `.claude/skills/` at the repo root. The most important skills are the coordination skills (`coordination-check`, `manifest-update`, `create-pr`), followed by team-specific scaffolding skills that encode your common patterns. Covered in [`03-claude-md-and-skills.md`](./03-claude-md-and-skills.md).
+Issue number prefix in the slug is optional. `pair/rdrake/142-fix-foo` and `pair/rdrake/fix-foo` are both valid.
 
-**Automation layer.** GitHub Actions that enforce the protocol at the server: auto-review on every PR, `@claude` dispatch for issue-to-PR workflows, manifest validation on PR open, manifest refresh on push, and an optional collision dashboard. Covered in [`04-github-actions.md`](./04-github-actions.md).
+### The manifest
 
-**Coordination layer.** The manifest file format, the three-pass coordination check (merged commits, open PRs, branch drift), and the draft-PR-on-first-push discipline that closes race conditions. Covered in [`02-coordination-system.md`](./02-coordination-system.md).
+Every branch that goes through `create-pr` gets a manifest at `.coordination/<branch-with-slashes-to-dashes>.yaml`. The manifest declares `files_touched` (auto-computed from `git diff origin/main`) and `modules_touched` (derived via `modules.yaml`). Other teammates' `coordination-check` reads these to surface overlap.
 
-## Document map
+Manifests are written by skills, not by hand. Nothing enforces their presence — it's a social contract.
 
-| File | Purpose |
-|------|---------|
-| [`01-methodology.md`](./01-methodology.md) | The target working methodology — branches, PRs, execution modes, rituals |
-| [`02-coordination-system.md`](./02-coordination-system.md) | Manifest spec, coordination-check skill, race condition handling |
-| [`03-claude-md-and-skills.md`](./03-claude-md-and-skills.md) | CLAUDE.md hierarchy and the initial skill catalog |
-| [`04-github-actions.md`](./04-github-actions.md) | Workflows, branch protection, CODEOWNERS, secrets |
-| [`05-rollout-checklist.md`](./05-rollout-checklist.md) | Week-by-week tasks to actually execute the plan |
+---
 
-Read them in order the first time. After that, treat the methodology doc as the shared reference and the others as specs for specific subsystems.
+## What this kit deliberately does NOT do
 
-## Phased rollout at a glance
+- **No GitHub Actions enforcement.** No manifest validator, no auto-refresher, no collision dashboard, no Claude review/dispatch. The two repos this kit was built for both tried CI workflows and removed them — they added more bugs than value. Coordination is a social contract.
+- **No autonomy gating.** There's no "review-only / assisted / agentic" posture in CLAUDE.md anymore. Everyone using this kit is driving Claude Code sessions locally. If you want Claude-on-GitHub, wire it yourself.
+- **No methodology docs.** This README is the methodology. No 5-part rollout plan, no week-by-week checklists. The kit is small enough to read in one sitting.
 
-The full detail lives in [`05-rollout-checklist.md`](./05-rollout-checklist.md), but the shape is three phases over roughly five weeks.
+If a concrete failure mode someday demands CI enforcement — say, manifests routinely going stale or someone repeatedly pushing without a manifest — add the specific workflow that solves the specific problem. Don't add the workflow because the methodology says so.
 
-**Phase 1 — Foundation (weeks 1-2).** Write the root `CLAUDE.md` together as a team. Set up branch protection on main. Deploy the auto-review GitHub Action in comment-only mode. Adopt the branch-naming convention and PR template. Don't build skills yet — spend the two weeks building the *habit* of the basic flow.
+---
 
-**Phase 2 — Coordination and skills (weeks 3-4).** Introduce the manifest file format. Build the three core coordination skills (`coordination-check`, `manifest-update`, `create-pr`). Deploy the manifest enforcement and refresh GitHub Actions. Enable `@claude` issue-to-PR on one low-stakes path (docs or internal tooling is the usual starting point).
+## Skills in this kit
 
-**Phase 3 — Expansion (week 5+).** Add team-specific scaffolding skills based on the workflows you repeat most. Expand `@claude` to additional paths based on Phase 2 data. Optionally add the collision dashboard workflow. Start the monthly metrics review.
+| Skill | Purpose |
+|---|---|
+| `init` | Bootstrap a target repo with everything below |
+| `coordination-check` | Three-pass collision check before writing code |
+| `start-work` | Create or switch to a branch — one question |
+| `manifest-update` | Refresh `.coordination/<branch>.yaml` (auto-creates if missing) |
+| `create-pr` | Commit + manifest + rebase check + open PR |
+| `claim-issue` | Assign a GitHub issue and verify acceptance criteria are clear |
 
-## Prerequisites before starting
+All skills are stateless — they read git and the filesystem at invocation time, not from conversation context. Clear context between sessions freely.
 
-Three things need to be true before Phase 1 starts, or the rest won't take.
+---
 
-**A designated owner.** One of the three of you needs to own this system — maintaining CLAUDE.md, updating skills, triaging agent behavior changes. Without an owner, it rots within a month. The owner doesn't have to do all the work; they just have to be accountable that it stays current.
+## Updating the kit
 
-**Team buy-in on the branch and PR rules.** The methodology only works if everyone follows it. If someone on the team is going to keep pushing directly to main "just this once," stop and fix that first. Branch protection will enforce this at the server, but the team needs to understand why.
+Changes here propagate to new `init` runs. Repos already bootstrapped need to be updated manually (re-copy `.claude/skills/` from this kit, or cherry-pick specific skill changes).
 
-**A repo admin willing to configure protections and install the GitHub app.** The initial setup requires admin access to install the Claude GitHub app, add secrets, and configure branch protection. Budget an hour for the admin on day one.
+Standard git workflow applies inside this repo: branch, commit, PR. No `.coordination/` manifests are kept here — that's only for target repos.
 
-## Key decisions to make before Phase 1
-
-These shape everything downstream and should be agreed before you write any CLAUDE.md content.
-
-**What's your risk profile?** A production app handling user data or payments has different guardrails than an internal dashboard. This determines how aggressive the autonomy labels can be and which paths get the strictest human review.
-
-**Who owns what area?** CODEOWNERS routing requires a default reviewer per domain. This doesn't mean only that person can touch the area — it means their review is auto-requested on relevant PRs. Agree on the split before configuring.
-
-**How much agent autonomy are you starting with?** The three postures — review-only (Claude comments, humans write), assisted (humans drive with Claude in editors), agentic (Claude opens PRs from issues) — are all valid. Most teams start with review-only and expand gradually. Decide where you're starting so Phase 1 CLAUDE.md reflects that.
-
-**What's your merge strategy?** This plan assumes squash-and-merge with linear history on main. If you prefer merge commits or rebase-merge, adjust the methodology doc accordingly but keep the "one PR, one logical change" discipline.
-
-## What this plan does not cover
-
-Deployment and release management. Observability and incident response. Security review beyond what auto-review catches. The actual content of your application's CLAUDE.md rules (those are yours to write; this plan tells you where they go and how they're structured).
-
-If you want to extend this to cover those areas later, the layered structure makes it easy — they become additional skills, additional workflows, or additional sections in the methodology doc.
+When evolving a skill:
+1. Make the change here, test against a real target repo
+2. PR the change in this kit
+3. Once merged, propagate to consuming repos as needed

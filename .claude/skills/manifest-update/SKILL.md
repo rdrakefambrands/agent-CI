@@ -1,22 +1,22 @@
 ---
-description: "Update the current branch's coordination manifest (.coordination/<branch>.yaml) with the actual set of files changed relative to main. Updates files_touched and last_updated, then commits the change. Run before pushing and before marking a draft PR ready for review."
+description: "Create or update the current branch's coordination manifest (.coordination/<branch-with-slashes-to-dashes>.yaml) with the actual set of files changed relative to main. Creates the manifest automatically if it doesn't exist. Run before pushing if you want mid-session visibility, or let create-pr call it for you."
 ---
 
 # Manifest Update Skill
 
-Keeps the branch manifest accurate by syncing `files_touched` with the real diff against main. Run before every push and before transitioning a draft PR to ready-for-review.
+Keeps the branch manifest accurate and creates one if it doesn't yet exist. Never halts on a missing manifest.
+
+Called automatically as Step 1 of `create-pr`, so most users don't invoke it directly. The exception is mid-session: if you want teammates' `coordination-check` Pass 2 to see your in-progress files before you open a PR, run this after your first commit.
 
 ## Trigger conditions
 
+- Invoked as a step inside `create-pr`
 - User says "update the manifest", "refresh the manifest", "run manifest-update"
-- About to run `git push` (run this first)
-- About to mark a draft PR as ready for review
-- Explicitly invoked before `create-pr`
+- User explicitly wants mid-session visibility before pushing
 
 ## Do not use when
 
-- On the `main` branch (there is no manifest for main)
-- The branch has no commits yet beyond the manifest (nothing to update)
+- On the `main` branch (manifests only exist for feature branches)
 
 ## Workflow
 
@@ -27,76 +27,101 @@ Get the current branch name:
 git rev-parse --abbrev-ref HEAD
 ```
 
-Derive the manifest filename by replacing `/` with `-` in the branch name:
-```
-pair/jamie/142-export-feature → pair-jamie-142-export-feature.yaml
-```
+**Derive the manifest filename by replacing `/` with `-` and appending `.yaml`.** This is mandatory — branch names contain slashes that cannot appear as path segments in `.coordination/`.
 
-Manifest path: `.coordination/<derived-filename>.yaml`
+Examples:
+- `pair/rdrake/142-fix-filter-bug` → `.coordination/pair-rdrake-142-fix-filter-bug.yaml`
+- `claude/156-backfill` → `.coordination/claude-156-backfill.yaml`
+- `human/jamie/export-csv` → `.coordination/human-jamie-export-csv.yaml`
 
-If the manifest doesn't exist, stop and say:
-"No manifest found at `.coordination/<filename>.yaml`. Use the `start-work` skill to create the branch and manifest together, or create the manifest manually using the schema at `.coordination/schema.yaml`."
+```bash
+BRANCH=$(git rev-parse --abbrev-ref HEAD)
+MANIFEST_FILE=".coordination/$(echo "$BRANCH" | tr '/' '-').yaml"
+```
 
 ### Step 2: Compute the current diff
 
-Get all files changed on this branch relative to main:
 ```bash
+git fetch origin main
 git diff origin/main --name-only
 ```
 
-Filter out coordination infrastructure from the file list:
-- Exclude `.coordination/` files (manifest updates shouldn't list themselves)
+**Exclude `.coordination/` files** from the result — a manifest should not list itself.
 
-If the diff is empty (no files changed beyond the manifest), note it and ask if the user wants to continue anyway.
+```bash
+git diff origin/main --name-only | grep -v '^\.coordination/' > /tmp/files_touched.txt
+```
+
+If the diff is empty (no files changed yet beyond ignored paths), note it and continue — an empty `files_touched: []` is valid for a brand-new branch.
 
 ### Step 3: Derive modules_touched
 
-Read `.coordination/modules.yaml` to map file paths to module names.
+Read `.coordination/modules.yaml` (if it exists). For each file in the diff, find the first matching pattern (order matters — more-specific patterns come first in `modules.yaml`). Collect the unique set of matched module names.
 
-For each file in the diff, find the first matching pattern in `modules.yaml`. Collect the unique set of matched module names.
+**If `modules.yaml` doesn't exist, skip this step** and leave `modules_touched` empty or unchanged. Do not error.
 
-If `modules.yaml` doesn't exist, skip this step and leave `modules_touched` unchanged.
+### Step 4: Create or update the manifest
 
-### Step 4: Read the current manifest
-
-Read `.coordination/<filename>.yaml`. Preserve all existing fields — only update `files_touched`, `modules_touched`, and `last_updated`.
-
-### Step 5: Write the updated manifest
-
-Update the manifest with:
-- `files_touched`: the list from Step 2
-- `modules_touched`: the set from Step 3 (if modules.yaml exists)
-- `last_updated`: current UTC timestamp in ISO 8601 format (`2026-04-22T14:30:00Z`)
-
-Write the file back. Do not reformat or reorder other fields.
-
-### Step 6: Show the diff and confirm
-
-Show what changed in the manifest:
+Get the current UTC timestamp:
 ```bash
-git diff .coordination/<filename>.yaml
+NOW=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 ```
 
-If `files_touched` changed significantly (more than 3 additions/removals), note it:
-"Manifest now includes <N> files (was <M>). The additions are: <list>"
+Get the GitHub username:
+```bash
+AUTHOR=$(gh api user --jq '.login')
+```
 
-Ask: "Commit this manifest update? (yes / no)"
+**If the manifest exists:** read it, update only `files_touched`, `modules_touched`, and `last_updated`. Preserve all other fields exactly as they are — do not reorder or reformat.
 
-### Step 7: Commit
+**If the manifest does not exist:** create it with minimal fields derived from the current branch state:
+
+```yaml
+branch: <branch-name>
+author: <author>
+mode: <inferred from branch prefix: pair / human / solo-agent>
+status: active
+files_touched: <list from Step 2, or [] if empty>
+modules_touched: <list from Step 3, or []>
+description: ""
+started: <NOW>
+last_updated: <NOW>
+coordination_priority: normal
+blocked_by: []
+notes: ""
+```
+
+Mode inference from branch prefix:
+- `pair/...` → `mode: pair`
+- `human/...` → `mode: human`
+- `claude/...` → `mode: solo-agent`
+
+The `issue` field is **optional**. Only include it if the branch slug starts with a number followed by `-` (e.g. `pair/rdrake/142-fix-foo` → `issue: 142`).
+
+When auto-creating, tell the user:
+```
+No manifest found — created one from the current diff.
+You can fill in `description` and `notes` later if useful.
+```
+
+### Step 5: Commit
 
 ```bash
-git add .coordination/<filename>.yaml
+git add "$MANIFEST_FILE"
 git commit -m "chore: update manifest"
 ```
 
-Report: "Manifest updated and committed. Ready to push."
+If `create-pr` called this skill, return — the parent flow handles the next steps. Otherwise tell the user:
+```
+✓ Manifest updated and committed. Push when ready.
+```
 
-### What this skill does not do
+## What this skill does not do
 
-- Does not push to origin (that's the user's next step)
-- Does not open or update the PR
-- Does not validate the manifest against the schema (that's the manifest-enforcement workflow's job)
-- Does not change `status`, `mode`, `author`, `issue`, or `description` — those are hand-maintained
+- Does not push to origin (caller's responsibility)
+- Does not open or modify a PR
+- Does not change `status`, `mode`, `author`, `issue`, `description`, `coordination_priority`, `blocked_by`, or `notes` once they're set — those are hand-maintained
+- Does not validate against `.coordination/schema.yaml` (that's the `manifest-enforcement` workflow's job)
 
 ## Example invocations
 
